@@ -3,9 +3,9 @@ import { QueueModule } from '../queue/queue.module';
 import { RedisModule } from '../redis/redis.module';
 
 // Presentation Controllers
-import { AkwamJobsController } from '../presentation/controllers/akwam-jobs.controller';
-import { AkwamLegacyController } from '../presentation/controllers/akwam-legacy.controller';
-import { AkwamProxyController } from '../presentation/controllers/akwam-proxy.controller';
+import { MediaSourceJobsController } from '../presentation/controllers/media-jobs.controller';
+import { MediaSourceLegacyController } from '../presentation/controllers/media-legacy.controller';
+import { MediaSourceProxyController } from '../presentation/controllers/media-proxy.controller';
 import { HealthController } from '../presentation/controllers/health.controller';
 
 // Application Use Cases
@@ -17,28 +17,28 @@ import { ProxyImageUseCase } from '../application/use-cases/proxy-image.use-case
 import { SyncSearchUseCase } from '../application/use-cases/sync-search.use-case';
 
 // Infrastructure Services (Clean Architecture: Split Services)
-import { AkwamHttpClient } from '../infrastructure/scraping/akwam-http-client.service';
-import { AkwamSearchService } from '../infrastructure/scraping/akwam-search.service';
-import { AkwamDownloadResolverService } from '../infrastructure/scraping/akwam-download-resolver.service';
-import { AkwamMediaService } from '../infrastructure/scraping/akwam-media.service';
-import { AkwamImageProxyService } from '../infrastructure/scraping/akwam-image-proxy.service';
-import { AkwamStreamService } from '../infrastructure/scraping/akwam-stream.service';
+import { MediaSourceHttpClient } from '../infrastructure/scraping/media-source-http-client.service';
+import { MediaSourceSearchService } from '../infrastructure/scraping/media-source-search.service';
+import { MediaPlaybackResolverService } from '../infrastructure/scraping/media-playback-resolver.service';
+import { MediaSourceMediaService } from '../infrastructure/scraping/media-source-content.service';
+import { MediaSourceImageProxyService } from '../infrastructure/scraping/media-image-proxy.service';
+import { MediaSourceStreamService } from '../infrastructure/scraping/media-stream.service';
 import { LegacyResponseFormatter } from '../infrastructure/scraping/legacy-response-formatter.service';
-import { AkwamHtmlScraperService } from '../infrastructure/scraping/akwam-html-scraper.service';
+import { MediaSourceHtmlScraperService } from '../infrastructure/scraping/media-source-scraper.service';
 
 // Infrastructure Persistence & Queue
 import { RedisJobRepository } from '../infrastructure/persistence/redis-job.repository';
 import { RedisImageCacheService } from '../infrastructure/persistence/redis-image-cache.service';
 import { TokenBucketRateLimiterService } from '../infrastructure/queue/token-bucket-rate-limiter.service';
 import { BullMqQueueService } from '../infrastructure/queue/bullmq-queue.service';
-import { AkwamJobProcessor } from '../infrastructure/queue/akwam-job.processor';
+import { MediaSourceJobProcessor } from '../infrastructure/queue/media-job.processor';
 
 @Module({
   imports: [QueueModule, RedisModule],
   controllers: [
-    AkwamJobsController,
-    AkwamLegacyController,
-    AkwamProxyController,
+    MediaSourceJobsController,
+    MediaSourceLegacyController,
+    MediaSourceProxyController,
     HealthController,
   ],
   providers: [
@@ -51,23 +51,23 @@ import { AkwamJobProcessor } from '../infrastructure/queue/akwam-job.processor';
     SyncSearchUseCase,
 
     // Specialized Scraping Services
-    AkwamHttpClient,
-    AkwamSearchService,
-    AkwamDownloadResolverService,
-    AkwamMediaService,
-    AkwamImageProxyService,
-    AkwamStreamService,
+    MediaSourceHttpClient,
+    MediaSourceSearchService,
+    MediaPlaybackResolverService,
+    MediaSourceMediaService,
+    MediaSourceImageProxyService,
+    MediaSourceStreamService,
     LegacyResponseFormatter,
-    AkwamHtmlScraperService,
+    MediaSourceHtmlScraperService,
 
     // Core Interface Bindings
     {
       provide: 'IScraperService',
-      useClass: AkwamHtmlScraperService,
+      useClass: MediaSourceHtmlScraperService,
     },
     {
       provide: 'ISraperService',
-      useClass: AkwamHtmlScraperService,
+      useClass: MediaSourceHtmlScraperService,
     },
     {
       provide: 'IJobRepository',
@@ -86,8 +86,8 @@ import { AkwamJobProcessor } from '../infrastructure/queue/akwam-job.processor';
       useClass: BullMqQueueService,
     },
     BullMqQueueService,
-    AkwamJobProcessor,
+    MediaSourceJobProcessor,
   ],
   exports: ['IScraperService', 'ISraperService', 'IJobRepository'],
 })
-export class AkwamModule {}
+export class MediaSourceModule {}

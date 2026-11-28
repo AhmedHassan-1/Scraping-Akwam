@@ -3,8 +3,8 @@ import { IsNotEmpty, IsUrl, MaxLength, Matches } from 'class-validator';
 
 export class ProxyImageDto {
   @ApiProperty({
-    description: 'رابط الصورة من النطاقات المصرح بها لموقع أكوام (بروتوكول HTTPS حصراً، وبحد أقصى 1024 حرف)',
-    example: 'https://img.downet.net/thumb/178x260/uploads/ZMBmF.jpeg',
+    description: 'رابط صورة من مصدر الوسائط المعتمد (HTTPS، وبحد أقصى 1024 حرف)',
+    example: 'https://m.myseed.tv/wp-content/uploads/poster.webp',
     maxLength: 1024,
   })
   @IsNotEmpty({ message: 'رابط الصورة مطلوب' })

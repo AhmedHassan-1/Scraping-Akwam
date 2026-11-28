@@ -20,10 +20,16 @@ export class LegacyResponseFormatter {
         Country: m.country,
         Time: m.duration,
         Information: m.information,
+        MediaTypes: {},
+        StreamReferers: {},
       };
       m.qualities.forEach((q) => {
         legacyMovie[q.quality] = q.downloadUrl;
+        legacyMovie[`${q.quality}_watch`] = q.watchUrl || q.downloadUrl;
+        if (q.watchPageUrl) legacyMovie[`${q.quality}_page_url`] = q.watchPageUrl;
         legacyMovie[`${q.quality}_`] = q.size;
+        legacyMovie.MediaTypes[q.quality] = q.mediaType || 'page';
+        if (q.streamReferer) legacyMovie.StreamReferers[q.quality] = q.streamReferer;
       });
       allFilms.push(legacyMovie);
     });
@@ -42,10 +48,14 @@ export class LegacyResponseFormatter {
       };
 
       const episodesList: any[] = s.episodes.map((ep) => {
-        const legacyEp: any = { Title: ep.title };
+        const legacyEp: any = { Title: ep.title, MediaTypes: {}, StreamReferers: {} };
         ep.qualities.forEach((q) => {
           legacyEp[q.quality] = q.downloadUrl;
+          legacyEp[`${q.quality}_watch`] = q.watchUrl || q.downloadUrl;
+          if (q.watchPageUrl) legacyEp[`${q.quality}_page_url`] = q.watchPageUrl;
           legacyEp[`${q.quality}_`] = q.size;
+          legacyEp.MediaTypes[q.quality] = q.mediaType || 'page';
+          if (q.streamReferer) legacyEp.StreamReferers[q.quality] = q.streamReferer;
         });
         return legacyEp;
       });

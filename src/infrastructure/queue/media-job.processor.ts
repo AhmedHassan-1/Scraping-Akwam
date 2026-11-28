@@ -2,16 +2,16 @@ import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nest
 import { ConfigService } from '@nestjs/config';
 import { Job, Worker } from 'bullmq';
 import { RedisService } from '../../redis/redis.service';
-import { AkwamJobPayload } from './bullmq-queue.service';
+import { MediaSourceJobPayload } from './bullmq-queue.service';
 import { IScraperService } from '../../core/interfaces/scraper.interface';
 import { IJobRepository } from '../../core/interfaces/job-repository.interface';
 import { Movie } from '../../core/domain/entities/movie.entity';
 import { Series } from '../../core/domain/entities/series.entity';
 
 @Injectable()
-export class AkwamJobProcessor implements OnModuleInit, OnModuleDestroy {
-  private readonly logger = new Logger(AkwamJobProcessor.name);
-  private worker!: Worker<AkwamJobPayload>;
+export class MediaSourceJobProcessor implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(MediaSourceJobProcessor.name);
+  private worker!: Worker<MediaSourceJobPayload>;
 
   constructor(
     private readonly redis: RedisService,
@@ -26,8 +26,8 @@ export class AkwamJobProcessor implements OnModuleInit, OnModuleDestroy {
     const connection = this.redis.getBullMqConnection();
     const concurrency = this.config.get<number>('queue.maxConcurrentJobs', 1);
 
-    this.worker = new Worker<AkwamJobPayload>(
-      'akwam-jobs',
+    this.worker = new Worker<MediaSourceJobPayload>(
+      'media-jobs',
       async (job) => this.processJob(job),
       { connection, concurrency },
     );
@@ -40,14 +40,14 @@ export class AkwamJobProcessor implements OnModuleInit, OnModuleDestroy {
       this.logger.error(`Queue job ${job?.id} failed: ${err.message}`);
     });
 
-    this.logger.log(`AkwamJobProcessor worker started (concurrency=${concurrency})`);
+    this.logger.log(`MediaSourceJobProcessor worker started (concurrency=${concurrency})`);
   }
 
   async onModuleDestroy() {
     await this.worker?.close();
   }
 
-  private async processJob(job: Job<AkwamJobPayload>): Promise<void> {
+  private async processJob(job: Job<MediaSourceJobPayload>): Promise<void> {
     const { type, jobId, selectedIds } = job.data;
 
     if (type === 'discover') {
@@ -77,6 +77,7 @@ export class AkwamJobProcessor implements OnModuleInit, OnModuleDestroy {
           await this.jobRepository.save(job);
           await this.jobRepository.publishEvent(jobId, { type: 'progress', data: { progress: job.progress } });
         },
+        job.searchType,
       );
 
       job.candidates = candidates;

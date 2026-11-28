@@ -6,8 +6,8 @@ import * as https from 'https';
 import { IRateLimiter } from '../../core/interfaces/rate-limiter.interface';
 
 @Injectable()
-export class AkwamHttpClient {
-  private readonly logger = new Logger(AkwamHttpClient.name);
+export class MediaSourceHttpClient {
+  private readonly logger = new Logger(MediaSourceHttpClient.name);
   public readonly siteOrigin: string;
 
   private readonly httpAgent = new http.Agent({ keepAlive: true, maxSockets: 50 });
@@ -32,9 +32,9 @@ export class AkwamHttpClient {
     private readonly config?: ConfigService,
   ) {
     const rawOrigin =
-      this.config?.get<string>('akwam.baseUrl') ||
-      process.env.AKWAM_BASE_URL ||
-      'https://ak.sv';
+      this.config?.get<string>('mediaSource.baseUrl') ||
+      process.env.MEDIA_SOURCE_URL ||
+      'https://m.myseed.tv';
     this.siteOrigin = rawOrigin.replace(/\/+$/, '');
 
     this.client = axios.create({
@@ -55,6 +55,24 @@ export class AkwamHttpClient {
       ...config,
       headers: {
         ...this.defaultHeaders,
+        ...config.headers,
+      },
+    });
+  }
+
+  async post<T = any>(
+    url: string,
+    data: string | Record<string, any>,
+    config: AxiosRequestConfig = {},
+  ): Promise<AxiosResponse<T>> {
+    await this.rateLimiter.acquire();
+    return this.client.post<T>(url, data, {
+      responseType: 'json',
+      ...config,
+      headers: {
+        ...this.defaultHeaders,
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        Accept: 'application/json, text/javascript, */*; q=0.01',
         ...config.headers,
       },
     });

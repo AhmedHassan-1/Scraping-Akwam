@@ -23,22 +23,24 @@ import { ProxyImageDto } from '../../application/dtos/proxy-image.dto';
 import { StreamVideoDto } from '../../application/dtos/stream-video.dto';
 import { ErrorResponseDto } from '../../application/dtos/error-response.dto';
 import { ProxyImageUseCase } from '../../application/use-cases/proxy-image.use-case';
-import { AkwamStreamService } from '../../infrastructure/scraping/akwam-stream.service';
+import { MediaSourceStreamService } from '../../infrastructure/scraping/media-stream.service';
+import { MediaPlaybackResolverService } from '../../infrastructure/scraping/media-playback-resolver.service';
 
 @ApiTags('utils')
-@Controller('akwam')
-export class AkwamProxyController {
+@Controller('media')
+export class MediaSourceProxyController {
   constructor(
     private readonly proxyImageUseCase: ProxyImageUseCase,
-    private readonly streamService: AkwamStreamService,
+    private readonly streamService: MediaSourceStreamService,
+    private readonly playbackResolver: MediaPlaybackResolverService,
   ) {}
 
   @ApiOperation({
     summary: 'بروكسي جلب صور البوسترات الآمن (Safe Image Proxy)',
     description:
-      'يجلب صورة بوستر العمل من سيرفرات موقع أكوام المعتمدة ويعيد بثها للعميل لحل مشاكل CORS ومنع الـ Hotlinking.\n\n' +
+      'يجلب صورة البوستر من نطاق MySeed المعتمد ويعيد بثها للعميل لحل مشاكل CORS ومنع الـ Hotlinking.\n\n' +
       '**ميزات الحماية والأداء:**\n' +
-      '- 🛡️ **SSRF Protection:** قائمة بيضاء صارمة تشمل فقط نطاقات أكوام المصرحة (`ak.sv`, `img.ak.sv`, `akwam.ss`, `img.downet.net`).\n' +
+      '- 🛡️ **SSRF Protection:** يسمح بروكسي الصور بنطاق MySeed ونطاقاته الفرعية فقط.\n' +
       '- 🛑 **Anti-Redirect:** إيقاف تتبع الـ Redirects لمنع استهداف الشبكات الداخلية أو Cloud Metadata (`169.254.169.254`).\n' +
       '- 📏 **Size Limit:** حد أقصى لحجم الصورة 5 ميجابايت.\n' +
       '- ⚡ **Redis Cache:** تخزين الصورة في Upstash Redis لمدة 24 ساعة لتقليل الضغط وسرعة الاستجابة.\n' +
@@ -48,8 +50,8 @@ export class AkwamProxyController {
   @ApiQuery({
     name: 'url',
     required: true,
-    description: 'رابط الصورة المباشر من نطاقات موقع أكوام المصرحة',
-    example: 'https://img.downet.net/thumb/178x260/uploads/ZMBmF.jpeg',
+    description: 'رابط الصورة المباشر من نطاق MySeed',
+    example: 'https://m.myseed.tv/wp-content/uploads/poster.webp',
   })
   @ApiProduces('image/jpeg', 'image/png', 'image/webp', 'image/avif')
   @ApiOkResponse({
@@ -83,6 +85,15 @@ export class AkwamProxyController {
     res.send(buffer);
   }
 
+  @ApiOperation({ summary: 'استخراج روابط ملفات الفيديو من صفحة المشاهدة' })
+  @Get('playback')
+  @UseGuards(UserRateLimitGuard)
+  @RateLimit({ scope: 'jobs' })
+  async refreshPlayback(@Query() dto: StreamVideoDto, @Res({ passthrough: true }) res: Response) {
+    res.set('Cache-Control', 'no-store');
+    return { sources: await this.playbackResolver.refreshMySeedPlayback(dto.url) };
+  }
+
   @ApiOperation({
     summary: 'بروكسي البث المباشر للفيديو بمواصفات HTTP 206 Partial Content (Live Streaming Proxy)',
     description:
@@ -90,13 +101,13 @@ export class AkwamProxyController {
       '**الميزات الفنية:**\n' +
       '- 🎬 **Direct HTML5 & Plyr.io Playback:** يفرض ترويسة `Content-Type: video/mp4` و `Content-Disposition: inline` مما يمكن المشغل من البدء في أقل من 200ms.\n' +
       '- ⚡ **Full Range Requests (206):** يدعم التقديم والترجيع (Seeking) السريع دون تحميل الملف بالكامل.\n' +
-      '- 🛡️ **SSRF Protection:** قائمة بيضاء صارمة لسيرفرات التحميل والتوزيع (`downet.net`, `akwam.*`, `ak.sv`).',
+      '- 🛡️ **SSRF Protection:** يسمح بروكسي البث بنطاق MySeed ونطاقاته الفرعية فقط.',
   })
   @ApiQuery({
     name: 'url',
     required: true,
-    description: 'رابط ملف الفيديو المباشر من سيرفرات التوزيع المعتمدة',
-    example: 'https://s301d3.downet.net/download/1792999494/6addaec66a796/Inception.2010.480p.BluRay.AKWAM.mp4',
+    description: 'رابط ملف الفيديو المباشر من نطاق MySeed',
+    example: 'https://m.myseed.tv/uploads/sample-video.mp4',
   })
   @ApiProduces('video/mp4', 'video/webm', 'video/x-matroska')
   @Get('stream')

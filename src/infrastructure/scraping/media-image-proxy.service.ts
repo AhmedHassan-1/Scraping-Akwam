@@ -1,21 +1,16 @@
 import { Injectable, Logger } from '@nestjs/common';
 import * as dns from 'dns';
 import { ScrapingException } from '../../core/errors/domain.exception';
-import { AkwamHttpClient } from './akwam-http-client.service';
+import { MediaSourceHttpClient } from './media-source-http-client.service';
 import { isPrivateOrReservedIp } from '../../application/validators/sanitization.util';
 
 @Injectable()
-export class AkwamImageProxyService {
-  private readonly logger = new Logger(AkwamImageProxyService.name);
+export class MediaSourceImageProxyService {
+  private readonly logger = new Logger(MediaSourceImageProxyService.name);
 
   private static readonly ALLOWED_IMAGE_HOSTS = new Set([
-    'ak.sv',
-    'img.ak.sv',
-    'akwam.cx',
-    'akwam.to',
-    'akwam.ss',
-    'img.downet.net',
-    'downet.net',
+    'myseed.tv',
+    'm.myseed.tv',
   ]);
 
   private static readonly ALLOWED_IMAGE_TYPES = new Set([
@@ -27,7 +22,7 @@ export class AkwamImageProxyService {
     'image/gif',
   ]);
 
-  constructor(private readonly httpClient: AkwamHttpClient) {}
+  constructor(private readonly httpClient: MediaSourceHttpClient) {}
 
   async fetchProxiedImage(
     url: string,
@@ -55,7 +50,7 @@ export class AkwamImageProxyService {
     const cleanType = rawType.split(';')[0].trim().toLowerCase();
 
     // Reject non-image and reject SVG (prevent SVG XSS attacks)
-    if (!AkwamImageProxyService.ALLOWED_IMAGE_TYPES.has(cleanType)) {
+    if (!MediaSourceImageProxyService.ALLOWED_IMAGE_TYPES.has(cleanType)) {
       throw new ScrapingException('صيغة الملف المسترجع غير مسموح بها كصورة آمنة');
     }
 
@@ -76,10 +71,8 @@ export class AkwamImageProxyService {
 
       // Check allowlist
       const isWhitelistedHost =
-        AkwamImageProxyService.ALLOWED_IMAGE_HOSTS.has(host) ||
-        host.endsWith('.ak.sv') ||
-        host.endsWith('.downet.net') ||
-        host.endsWith('.akwam.ss');
+        MediaSourceImageProxyService.ALLOWED_IMAGE_HOSTS.has(host) ||
+        host.endsWith('.myseed.tv');
 
       if (!isWhitelistedHost) return false;
 

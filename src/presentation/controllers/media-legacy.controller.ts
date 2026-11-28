@@ -23,14 +23,14 @@ import { ErrorResponseDto } from '../../application/dtos/error-response.dto';
 import { SyncSearchUseCase } from '../../application/use-cases/sync-search.use-case';
 
 @ApiTags('legacy')
-@Controller('akwam')
-export class AkwamLegacyController {
+@Controller('media')
+export class MediaSourceLegacyController {
   constructor(private readonly syncSearchUseCase: SyncSearchUseCase) {}
 
   @ApiOperation({
     summary: '[قديم وموقوف تدريجياً] البحث التزامني المباشر (Synchronous Search)',
     description:
-      '⚠️ **ملاحظة:** يوصى باستخدام نمط المهام غير التزامني `POST /akwam/jobs` في واجهات المستخدم.\n\n' +
+      '⚠️ **ملاحظة:** يوصى باستخدام نمط المهام غير التزامني `POST /media/jobs` في واجهات المستخدم.\n\n' +
       'يقوم هذا المسار بتنفيذ دورة البحث والاستخراج كاملة في طلب HTTP واحد ينتظر حتى اكتمال جلب جميع روابط الأفلام والمسلسلات.\n' +
       'يدعم استلام كلمة البحث عبر Query String (`?search=...`) أو عبر JSON Body (`{ "search": "..." }`).',
     deprecated: true,

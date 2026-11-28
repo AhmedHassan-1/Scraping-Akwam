@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Akwam Streaming Platform — Modern Cinematic Theme (v2.0)
+   Media Hub — Modern Media Catalog Theme
    ========================================================================== */
 
 :root {
@@ -286,6 +286,22 @@ body {
   font-family: inherit;
   transition: all 0.25s ease;
   box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.3);
+}
+
+.search-type-select {
+  min-width: 148px;
+  padding: 0.9rem 0.8rem;
+  background: rgba(10, 14, 22, 0.9);
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  font: inherit;
+}
+
+.search-type-select:focus {
+  outline: none;
+  border-color: #6366f1;
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.25);
 }
 
 .btn-clear-input {
@@ -1864,7 +1880,7 @@ button:disabled {
     min-width: 100%;
   }
 
-  .btn-search, .btn-reset, .btn-danger {
+  .btn-search, .search-type-select, .btn-reset, .btn-danger {
     flex: 1;
     min-width: 100px;
   }

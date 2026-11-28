@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>أكوام — بحث ومشاهدة الأفلام والمسلسلات</title>
+    <title>Media Hub — البحث عن الأفلام والمسلسلات</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -32,7 +32,7 @@
           </div>
           <div class="brand-text">
             <div class="brand-title-row">
-              <h1>أكوام</h1>
+              <h1>Media Hub</h1>
               <span class="version-badge">PRO v2.0</span>
             </div>
             <p class="subtitle">محرك البحث واستخراج روابط المشاهدة والتحميل المباشرة</p>
@@ -50,7 +50,7 @@
           </span>
           <span class="feature-tag">
             <span class="feature-dot"></span>
-            تحميل Downet فائق السرعة
+            أفلام ومسلسلات وحلقات
           </span>
         </div>
       </header>
@@ -69,6 +69,12 @@
             />
             <button type="button" id="clearInputBtn" class="btn-clear-input hidden" title="مسح النص" aria-label="مسح النص">✕</button>
           </div>
+          <select id="searchType" class="search-type-select" aria-label="نوع النتائج">
+            <option value="all">كل النتائج</option>
+            <option value="movies">أفلام</option>
+            <option value="series">مسلسلات</option>
+            <option value="episodes">حلقات</option>
+          </select>
           <button type="submit" id="searchBtn" class="btn-search">
             <span>بحث</span>
             <span class="btn-arrow" aria-hidden="true">←</span>

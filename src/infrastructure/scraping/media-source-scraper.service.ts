@@ -1,24 +1,24 @@
 import { Injectable } from '@nestjs/common';
 import { Movie } from '../../core/domain/entities/movie.entity';
 import { Series } from '../../core/domain/entities/series.entity';
-import { SearchCandidate } from '../../core/domain/entities/search-candidate.entity';
+import { MediaSearchType, SearchCandidate } from '../../core/domain/entities/search-candidate.entity';
 import {
   IScraperService,
   ItemCompleteCallback,
   ProgressCallback,
   EpisodeCompleteCallback,
 } from '../../core/interfaces/scraper.interface';
-import { AkwamSearchService } from './akwam-search.service';
-import { AkwamMediaService } from './akwam-media.service';
-import { AkwamImageProxyService } from './akwam-image-proxy.service';
+import { MediaSourceSearchService } from './media-source-search.service';
+import { MediaSourceMediaService } from './media-source-content.service';
+import { MediaSourceImageProxyService } from './media-image-proxy.service';
 import { LegacyResponseFormatter } from './legacy-response-formatter.service';
 
 @Injectable()
-export class AkwamHtmlScraperService implements IScraperService {
+export class MediaSourceHtmlScraperService implements IScraperService {
   constructor(
-    private readonly searchService: AkwamSearchService,
-    private readonly mediaService: AkwamMediaService,
-    private readonly imageProxyService: AkwamImageProxyService,
+    private readonly searchService: MediaSourceSearchService,
+    private readonly mediaService: MediaSourceMediaService,
+    private readonly imageProxyService: MediaSourceImageProxyService,
     private readonly responseFormatter: LegacyResponseFormatter,
   ) {}
 
@@ -26,8 +26,9 @@ export class AkwamHtmlScraperService implements IScraperService {
     search: string,
     signal?: AbortSignal,
     onProgress?: ProgressCallback,
+    searchType: MediaSearchType = 'all',
   ): Promise<SearchCandidate[]> {
-    return this.searchService.discoverCandidates(search, signal, onProgress);
+    return this.searchService.discoverCandidates(search, signal, onProgress, searchType);
   }
 
   async processCandidates(

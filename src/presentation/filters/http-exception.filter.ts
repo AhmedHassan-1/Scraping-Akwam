@@ -9,6 +9,7 @@ import {
 import { Request, Response } from 'express';
 import { join } from 'path';
 import { existsSync } from 'fs';
+import * as Sentry from '@sentry/nestjs';
 import { DomainException, JobNotFoundException } from '../../core/errors/domain.exception';
 
 @Catch()
@@ -50,11 +51,29 @@ export class GlobalHttpExceptionFilter implements ExceptionFilter {
 
     if (status >= HttpStatus.INTERNAL_SERVER_ERROR) {
       this.logger.error(
-      `[ReqID: ${requestId || 'N/A'}] HTTP ${status} [${request.method} ${request.url}]: ${
-        exception instanceof Error ? exception.message : String(exception)
-      }`,
-      exception instanceof Error ? exception.stack : undefined,
+        `[ReqID: ${requestId || 'N/A'}] HTTP ${status} [${request.method} ${request.url}]: ${
+          exception instanceof Error ? exception.message : String(exception)
+        }`,
+        exception instanceof Error ? exception.stack : undefined,
       );
+
+      // Report unhandled 5xx server exceptions to Sentry with context
+      Sentry.withScope((scope) => {
+        if (requestId) scope.setTag('requestId', requestId);
+        scope.setTag('method', request.method);
+        scope.setTag('path', request.url);
+        scope.setTag('statusCode', String(status));
+        scope.setContext('request_details', {
+          url: request.url,
+          method: request.method,
+          query: request.query,
+          headers: {
+            'user-agent': request.headers['user-agent'],
+            'x-request-id': requestId,
+          },
+        });
+        Sentry.captureException(exception);
+      });
     } else if (status === HttpStatus.NOT_FOUND) {
       this.logger.warn(
         `[ReqID: ${requestId || 'N/A'}] HTTP 404 [${request.method} ${request.url}]`,
@@ -62,7 +81,7 @@ export class GlobalHttpExceptionFilter implements ExceptionFilter {
 
       // If browser request for HTML page, serve the 404.html page
       const isApiRequest =
-        request.url.startsWith('/akwam') ||
+        request.url.startsWith('/media') ||
         request.url.startsWith('/api');
       const acceptsHtml = typeof request.accepts === 'function' && request.accepts('html');
       if (acceptsHtml && !isApiRequest && request.method === 'GET') {

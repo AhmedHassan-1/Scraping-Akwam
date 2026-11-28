@@ -15,7 +15,7 @@ export class ErrorResponseDto {
 
   @ApiProperty({
     description: 'المسار الذي حدث فيه الخطأ',
-    example: '/akwam/jobs',
+    example: '/media/jobs',
   })
   path!: string;
 

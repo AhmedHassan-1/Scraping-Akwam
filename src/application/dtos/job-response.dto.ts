@@ -15,15 +15,18 @@ export class SearchCandidateDto {
 
   @ApiProperty({
     description: 'رابط صورة الغلاف أو البوستر',
-    example: 'https://img.downet.net/thumb/178x260/uploads/ZMBmF.jpeg',
+    example: 'https://m.myseed.tv/wp-content/uploads/poster.webp',
   })
   image!: string;
 
   @ApiProperty({
-    description: 'رابط صفحة العمل على موقع أكوام',
-    example: 'https://akwam.ss/movie/562/inception-1',
+    description: 'رابط صفحة العمل في مصدر الوسائط',
+    example: 'https://m.myseed.tv/selary/series-slug/',
   })
   url!: string;
+
+  @ApiProperty({ enum: ['movie', 'series', 'episode'], required: false })
+  kind?: 'movie' | 'series' | 'episode';
 }
 
 export class DownloadQualityDto {
@@ -34,10 +37,23 @@ export class DownloadQualityDto {
   quality!: string;
 
   @ApiProperty({
-    description: 'رابط التحميل المباشر المستخرج بعد فك التوجيه',
-    example: 'https://akwam.ss/download/7057/562/inception-1',
+    description: 'رابط صفحة التحميل الرسمية أو ملف التحميل المستخرج من المصدر',
+    example: 'https://m.myseed.tv/episode-slug/download/',
   })
   downloadUrl!: string;
+
+  @ApiProperty({
+    description: 'رابط المشاهدة أو مشغل المصدر',
+    example: 'https://m.myseed.tv/vids.php?t=player-token',
+    required: false,
+  })
+  watchUrl?: string;
+
+  @ApiProperty({ description: 'صفحة المشاهدة في الموقع المصدر', required: false })
+  watchPageUrl?: string;
+
+  @ApiProperty({ enum: ['video', 'embed', 'page'], required: false })
+  mediaType?: 'video' | 'embed' | 'page';
 
   @ApiProperty({
     description: 'حجم ملف التحميل',
@@ -64,7 +80,7 @@ export class MovieDto {
   @ApiProperty({ description: 'اسم الفيلم', example: 'Inception' })
   title!: string;
 
-  @ApiProperty({ description: 'رابط صورة البوستر', example: 'https://img.downet.net/uploads/ZMBmF.jpeg' })
+  @ApiProperty({ description: 'رابط صورة البوستر', example: 'https://m.myseed.tv/wp-content/uploads/poster.webp' })
   image!: string;
 
   @ApiProperty({ description: 'التقييم والتصنيف العمري', example: '10 / 8.8 PG13 اشراف عائلي' })
@@ -96,7 +112,7 @@ export class SeriesDto {
   @ApiProperty({ description: 'اسم المسلسل', example: 'Breaking Bad' })
   title!: string;
 
-  @ApiProperty({ description: 'رابط صورة البوستر', example: 'https://img.downet.net/uploads/bb.jpeg' })
+  @ApiProperty({ description: 'رابط صورة البوستر', example: 'https://m.myseed.tv/wp-content/uploads/poster.webp' })
   image!: string;
 
   @ApiProperty({ description: 'التقييم', example: '10 / 9.5' })
@@ -171,6 +187,9 @@ export class JobSnapshotDto {
   })
   search!: string;
 
+  @ApiProperty({ enum: ['all', 'movies', 'series', 'episodes'], required: false })
+  searchType?: 'all' | 'movies' | 'series' | 'episodes';
+
   @ApiProperty({
     description: 'حالة المهمة الحالية في دورة الحياة',
     enum: [
@@ -223,7 +242,7 @@ export class JobSnapshotDto {
         'Movies',
         {
           Title: 'Inception',
-          Image: 'https://img.downet.net/uploads/ZMBmF.jpeg',
+          Image: 'https://m.myseed.tv/wp-content/uploads/poster.webp',
           Rating: '10 / 8.8 PG13 اشراف عائلي',
           Lang: 'اللغة : الإنجليزية',
           Quality: 'جودة الفيلم : BluRay - 1080p',
@@ -231,9 +250,9 @@ export class JobSnapshotDto {
           Country: 'انتاج :  الولايات المتحدة الأمريكية',
           Time: 'مدة الفيلم : 152 دقيقة',
           Information: ['خيال علمي', 'مغامرة', 'اكشن'],
-          '1080p': 'https://akwam.ss/download/7057/562/inception-1',
+          '1080p': 'https://m.myseed.tv/example/watch/',
           '1080p_': '2.7 GB',
-          '720p': 'https://akwam.ss/download/7056/562/inception-1',
+          '720p': 'https://m.myseed.tv/example/watch/',
           '720p_': '1.4 GB',
         },
       ],

@@ -1,6 +1,6 @@
 import { Movie } from './movie.entity';
 import { Series } from './series.entity';
-import { SearchCandidate } from './search-candidate.entity';
+import { MediaSearchType, SearchCandidate } from './search-candidate.entity';
 
 export type JobStatus =
   | 'queued'
@@ -22,6 +22,7 @@ export interface ProgressState {
 export interface JobSnapshot {
   id: string;
   search: string;
+  searchType?: MediaSearchType;
   status: JobStatus;
   candidates: SearchCandidate[];
   selectedIds: number[];

@@ -1,9 +1,11 @@
+name: media-catalog-service
+
 services:
   app:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: akwam-api
+    container_name: media-catalog-api
     restart: unless-stopped
     ports:
       - '5000:5000'
@@ -19,11 +21,11 @@ services:
       redis:
         condition: service_healthy
     networks:
-      - akwam-net
+      - media-catalog-net
 
   redis:
     image: redis:7-alpine
-    container_name: akwam-redis
+    container_name: media-catalog-redis
     restart: unless-stopped
     ports:
       - '6379:6379'
@@ -36,11 +38,11 @@ services:
       timeout: 3s
       retries: 3
     networks:
-      - akwam-net
+      - media-catalog-net
 
 volumes:
   redis_data:
 
 networks:
-  akwam-net:
+  media-catalog-net:
     driver: bridge

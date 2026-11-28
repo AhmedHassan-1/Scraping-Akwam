@@ -6,7 +6,7 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, viewport-fit=cover"
     />
-    <title>مشاهدة — أكوام سينما</title>
+    <title>المشاهدة — Media Hub</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -103,6 +103,9 @@
 
       <!-- Responsive Actions (Download & Copy Link) -->
       <section class="watch-actions card" aria-label="إجراءات التحميل والمشاركة">
+        <a id="sourceWatchLink" class="btn-primary hidden" target="_blank" rel="noopener">
+          فتح صفحة المصدر
+        </a>
         <a
           id="downloadBtn"
           class="btn-primary btn-download"
@@ -115,7 +118,7 @@
             <polyline points="7 10 12 15 17 10"></polyline>
             <line x1="12" y1="15" x2="12" y2="3"></line>
           </svg>
-          <span class="btn-download-text">تحميل الفيديو برابط مباشر عالي السرعة</span>
+          <span class="btn-download-text">تحميل الفيديو</span>
         </a>
 
         <button type="button" id="copyVideoLinkBtn" class="btn-secondary btn-copy-link" title="نسخ رابط الفيديو المباشر للجودة الحالية">
@@ -123,7 +126,7 @@
             <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
             <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
           </svg>
-          <span id="copyVideoLinkText">نسخ الرابط المباشر</span>
+          <span id="copyVideoLinkText">نسخ رابط المشاهدة</span>
         </button>
       </section>
 

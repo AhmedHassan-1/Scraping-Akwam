@@ -4,9 +4,11 @@ import { JobSnapshot } from '../../core/domain/entities/job.entity';
 import { IJobRepository } from '../../core/interfaces/job-repository.interface';
 import { IQueueProvider } from '../../core/interfaces/queue-provider.interface';
 import { ConfigService } from '@nestjs/config';
+import { MediaSearchType } from '../../core/domain/entities/search-candidate.entity';
 
 export interface CreateJobOptions {
   bypass?: boolean;
+  searchType?: MediaSearchType;
 }
 
 @Injectable()
@@ -29,6 +31,7 @@ export class CreateJobUseCase {
     const job: JobSnapshot = {
       id,
       search,
+      searchType: options.searchType || 'all',
       status: 'queued',
       candidates: [],
       selectedIds: [],

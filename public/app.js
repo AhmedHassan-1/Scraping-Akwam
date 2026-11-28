@@ -2,6 +2,7 @@ const $ = (sel) => document.querySelector(sel);
 
 const searchForm = $('#searchForm');
 const searchInput = $('#searchInput');
+const searchTypeSelect = $('#searchType');
 const searchBtn = $('#searchBtn');
 const cancelBtn = $('#cancelBtn');
 const resetBtn = $('#resetBtn');
@@ -34,6 +35,8 @@ const META_KEYS = new Set([
   'Country',
   'Time',
   'Information',
+  'MediaTypes',
+  'StreamReferers',
 ]);
 
 const STATUS_LABELS = {
@@ -78,7 +81,7 @@ function startQueuePolling(jobId) {
       return;
     }
     try {
-      const res = await fetch(`/akwam/jobs/${jobId}`);
+      const res = await fetch(`/media/jobs/${jobId}`);
       if (!res.ok) return;
       const snap = await res.json();
       if (snap.status !== 'queued') {
@@ -151,7 +154,7 @@ clearAllBtn.addEventListener('click', () => toggleAllCandidates(false));
 
 function proxyImageUrl(url) {
   if (!url?.trim()) return '';
-  return `/akwam/proxy-image?url=${encodeURIComponent(url.trim())}`;
+  return `/media/proxy-image?url=${encodeURIComponent(url.trim())}`;
 }
 
 function showError(title, text) {
@@ -208,13 +211,15 @@ function showSuccess(title, text) {
 async function startSearch() {
   const query = searchInput.value.trim();
   if (!query) return;
+  const searchType = searchTypeSelect?.value || 'all';
 
   const thisSeq = ++currentSearchSeq;
 
   // Clear previous session storage for results
   try {
-    sessionStorage.removeItem('akwam_last_results');
-    sessionStorage.setItem('akwam_last_query', query);
+    sessionStorage.removeItem('media_last_results_v2');
+    sessionStorage.setItem('media_last_query', query);
+    sessionStorage.setItem('media_last_search_type', searchType);
   } catch (_) {}
 
   cleanupJob();
@@ -231,10 +236,10 @@ async function startSearch() {
   });
 
   try {
-    const res = await fetch('/akwam/jobs', {
+    const res = await fetch('/media/jobs', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ search: query }),
+      body: JSON.stringify({ search: query, searchType }),
     });
     if (thisSeq !== currentSearchSeq) return;
     if (!res.ok) {
@@ -244,7 +249,7 @@ async function startSearch() {
     if (thisSeq !== currentSearchSeq) return;
     currentJobId = job.id;
     try {
-      sessionStorage.setItem('akwam_last_job_id', job.id);
+      sessionStorage.setItem('media_last_job_id_v2', job.id);
     } catch (_) {}
     applyQueueFromSnap(job);
     connectEvents(job.id);
@@ -258,7 +263,7 @@ async function startSearch() {
 function connectEvents(jobId) {
   void hydrateJobSnapshot(jobId);
 
-  eventSource = new EventSource(`/akwam/jobs/${jobId}/events`);
+  eventSource = new EventSource(`/media/jobs/${jobId}/events`);
 
   eventSource.onmessage = (ev) => {
     let event;
@@ -277,7 +282,7 @@ function connectEvents(jobId) {
 
 async function hydrateJobSnapshot(jobId) {
   try {
-    const res = await fetch(`/akwam/jobs/${jobId}`);
+    const res = await fetch(`/media/jobs/${jobId}`);
     if (!res.ok) return;
     const snap = await res.json();
     applySnapshot(snap);
@@ -520,7 +525,7 @@ async function startSelectedProcessing() {
   startProcessBtn.disabled = true;
 
   try {
-    const res = await fetch(`/akwam/jobs/${currentJobId}/start`, {
+    const res = await fetch(`/media/jobs/${currentJobId}/start`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ selectedIds }),
@@ -539,10 +544,10 @@ async function startSelectedProcessing() {
 
 function resetSearchUI() {
   try {
-    sessionStorage.removeItem('akwam_last_results');
-    sessionStorage.removeItem('akwam_last_query');
-    sessionStorage.removeItem('akwam_last_job_id');
-    sessionStorage.removeItem('akwam_scroll_pos');
+    sessionStorage.removeItem('media_last_results_v2');
+    sessionStorage.removeItem('media_last_query');
+    sessionStorage.removeItem('media_last_job_id_v2');
+    sessionStorage.removeItem('media_scroll_pos');
   } catch (_) {}
   progressSection.classList.add('hidden');
   selectionSection.classList.add('hidden');
@@ -563,7 +568,7 @@ function updateResetButtonVisibility() {
   const hasQuery = Boolean(searchInput.value.trim());
   const hasResults = !resultsSection.classList.contains('hidden') && resultsContainer.children.length > 0;
   const hasCandidates = !selectionSection.classList.contains('hidden') && candidatesList.children.length > 0;
-  const hasSavedState = Boolean(sessionStorage.getItem('akwam_last_results') || sessionStorage.getItem('akwam_last_query'));
+  const hasSavedState = Boolean(sessionStorage.getItem('media_last_results_v2') || sessionStorage.getItem('media_last_query'));
   const isBusy = searchBtn.disabled;
 
   if (clearInputBtn) {
@@ -596,22 +601,24 @@ function handleResetRequest(e) {
 
 function resetAll() {
   currentSearchSeq++;
-  const jobId = currentJobId || sessionStorage.getItem('akwam_last_job_id');
+  const jobId = currentJobId || sessionStorage.getItem('media_last_job_id_v2');
 
   // 1. Immediately wipe UI state synchronously
   resetSearchUI();
   if (searchInput) {
     searchInput.value = '';
   }
+  if (searchTypeSelect) searchTypeSelect.value = 'all';
   setBusy(false);
   updateResetButtonVisibility();
 
   // 2. Clear all cached search states in sessionStorage
   try {
-    sessionStorage.removeItem('akwam_last_results');
-    sessionStorage.removeItem('akwam_last_query');
-    sessionStorage.removeItem('akwam_last_job_id');
-    sessionStorage.removeItem('akwam_scroll_pos');
+    sessionStorage.removeItem('media_last_results_v2');
+    sessionStorage.removeItem('media_last_query');
+    sessionStorage.removeItem('media_last_search_type');
+    sessionStorage.removeItem('media_last_job_id_v2');
+    sessionStorage.removeItem('media_scroll_pos');
   } catch (_) {}
 
   // 3. Immediately clean up events & polling
@@ -627,7 +634,7 @@ function resetAll() {
 
   // 6. Fire background cancellation if a job was running
   if (jobId) {
-    fetch(`/akwam/jobs/${jobId}`, { method: 'DELETE' }).catch(() => {});
+    fetch(`/media/jobs/${jobId}`, { method: 'DELETE' }).catch(() => {});
   }
 
   // 7. Show a clean Toast notification confirming the reset
@@ -655,7 +662,7 @@ async function cancelSearch() {
   if (!jobId) return;
 
   try {
-    await fetch(`/akwam/jobs/${jobId}`, { method: 'DELETE' });
+    await fetch(`/media/jobs/${jobId}`, { method: 'DELETE' });
   } catch (_) {}
 }
 
@@ -730,12 +737,12 @@ function renderResults(data) {
 
   // Persist results and search query in sessionStorage for instant restoration on Back navigation
   try {
-    sessionStorage.setItem('akwam_last_results', JSON.stringify(data));
+    sessionStorage.setItem('media_last_results_v2', JSON.stringify(data));
     if (searchInput.value.trim()) {
-      sessionStorage.setItem('akwam_last_query', searchInput.value.trim());
+      sessionStorage.setItem('media_last_query', searchInput.value.trim());
     }
     if (currentJobId) {
-      sessionStorage.setItem('akwam_last_job_id', currentJobId);
+      sessionStorage.setItem('media_last_job_id_v2', currentJobId);
     }
   } catch (_) {}
 
@@ -923,6 +930,15 @@ function applyCapsuleFilter(filter) {
   }
 }
 
+function buildStreamProxyUrl(url, referer, download = false) {
+  if (!url) return '';
+  if (url.startsWith('/media/stream')) return url;
+  const params = new URLSearchParams({ url });
+  if (referer) params.set('ref', referer);
+  if (download) params.set('download', '1');
+  return `/media/stream?${params.toString()}`;
+}
+
 function extractQualities(obj) {
   if (!obj || typeof obj !== 'object') return [];
   return Object.keys(obj)
@@ -934,11 +950,29 @@ function extractQualities(obj) {
         !k.endsWith('_url') &&
         typeof obj[k] === 'string',
     )
-    .map((label) => ({
-      label,
-      url: obj[label],
-      size: obj[`${label}_`] || '',
-    }))
+    .map((label) => {
+      const url = obj[`${label}_watch`] || obj[label];
+      const streamReferer = obj.StreamReferers?.[label] || '';
+      const mediaType =
+        obj.MediaTypes?.[label] ||
+        (/\.(mp4|m3u8|webm|mov)(?:[?#]|$)/i.test(obj[label]) ? 'video' : 'page');
+      const downloadUrl =
+        mediaType === 'video'
+          ? buildStreamProxyUrl(url, streamReferer, true)
+          : (obj[`${label}_watch`] || mediaType === 'video')
+            ? obj[label]
+            : '';
+
+      return {
+        label,
+        url,
+        watchPageUrl: obj[`${label}_page_url`] || '',
+        downloadUrl,
+        streamReferer,
+        size: obj[`${label}_`] || '',
+        mediaType,
+      };
+    })
     .filter((q) => q.url?.startsWith('http'));
 }
 
@@ -958,10 +992,10 @@ function cleanEpisodeTitle(rawTitle, index) {
 
 function openWatchPage(payload) {
   try {
-    sessionStorage.setItem('akwam_scroll_pos', window.scrollY.toString());
-    sessionStorage.setItem('akwamWatch', JSON.stringify(payload));
+    sessionStorage.setItem('media_scroll_pos', window.scrollY.toString());
+    sessionStorage.setItem('mediaWatchV2', JSON.stringify(payload));
     if (currentJobId) {
-      sessionStorage.setItem('akwam_last_job_id', currentJobId);
+      sessionStorage.setItem('media_last_job_id_v2', currentJobId);
     }
     window.location.href = '/watch.html';
   } catch {
@@ -1033,7 +1067,7 @@ function renderItemCard(
     ['الجودة', item.Quality],
     ['السنة', item.Year],
     ['البلد', item.Country],
-    ['النوع', item.Time],
+    ['المدة', item.Time],
   ]
     .filter(([, v]) => v)
     .map(
@@ -1065,7 +1099,7 @@ function renderItemCard(
             : `<div class="movie-capsule-top-bar">
                  <div class="movie-pill-badge">🎬 فيلم</div>
                  <div class="movie-capsule-controls">
-                   ${allQualities.length ? `<span class="movie-q-badge">${allQualities.length} ${allQualities.length === 1 ? 'جودة متوفرة' : 'جودات متوفرة'}</span>` : ''}
+                   ${allQualities.length ? `<span class="movie-q-badge">${allQualities.length} مصادر مشاهدة</span>` : ''}
                    <span class="movie-toggle-arrow" aria-label="عرض/إخفاء روابط الفيلم">
                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                        <polyline points="6 9 12 15 18 9"></polyline>
@@ -1079,7 +1113,7 @@ function renderItemCard(
         ${
           allQualities.length
             ? `<div class="result-actions-top">
-            <button type="button" class="btn-watch watch-all-btn">▶ مشاهدة الفيلم (أعلى جودة)</button>
+            <button type="button" class="btn-watch watch-all-btn">▶ مشاهدة الفيلم</button>
           </div>`
             : ''
         }
@@ -1208,10 +1242,11 @@ function renderEpisodeAccordion(ep, seriesPoster, seriesTitle, index, previously
   item.className = 'episode-accordion-item';
   const qualities = extractQualities(ep);
   const qCount = qualities.length;
-  const qBadgeText = qCount > 0 ? `${qCount} جودات متاحة` : 'لا توجد روابط';
+  const qBadgeText = qCount > 0 ? `${qCount} مصادر مشاهدة` : 'لا توجد روابط';
 
   const epNum = extractEpisodeNumber(ep, index);
   const epTitle = cleanEpisodeTitle(ep.Title, index);
+  const watchTitle = epTitle.startsWith(seriesTitle) ? epTitle : `${seriesTitle} — ${epTitle}`;
   const epKey = `${seriesTitle}_${epNum}`;
   item.dataset.epKey = epKey;
 
@@ -1228,7 +1263,7 @@ function renderEpisodeAccordion(ep, seriesPoster, seriesTitle, index, previously
       </div>
       <div class="episode-header-left">
         <span class="episode-badge-qualities">${escapeHtml(qBadgeText)}</span>
-        <button type="button" class="btn-episode-quick-watch" title="مشاهدة سريعة في Plyr">
+        <button type="button" class="btn-episode-quick-watch" title="مشاهدة الحلقة">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
             <polygon points="5 3 19 12 5 21 5 3"></polygon>
           </svg>
@@ -1249,7 +1284,7 @@ function renderEpisodeAccordion(ep, seriesPoster, seriesTitle, index, previously
   const quickWatchBtn = item.querySelector('.btn-episode-quick-watch');
 
   body.appendChild(
-    renderQualitiesList(qualities, `${seriesTitle} — ${epTitle}`, seriesPoster),
+    renderQualitiesList(qualities, watchTitle, seriesPoster),
   );
 
   function toggle() {
@@ -1276,7 +1311,7 @@ function renderEpisodeAccordion(ep, seriesPoster, seriesTitle, index, previously
       quickWatchBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         openWatchPage({
-          title: `${seriesTitle} — ${epTitle}`,
+          title: watchTitle,
           subtitle: qualities[0].label + (qualities[0].size ? ` — ${qualities[0].size}` : ''),
           poster: seriesPoster,
           sources: qualities,
@@ -1292,7 +1327,7 @@ function renderEpisodeAccordion(ep, seriesPoster, seriesTitle, index, previously
 function renderQualitiesList(qualities, title, poster) {
   const wrap = document.createElement('div');
   wrap.className = 'qualities';
-  wrap.innerHTML = '<div class="qualities-title">اختر جودة المشاهدة أو التحميل:</div>';
+  wrap.innerHTML = '<div class="qualities-title">المشاهدة والتحميل</div>';
 
   if (!qualities.length) {
     wrap.innerHTML += '<p class="hint">لا توجد روابط تحميل أو مشاهدة متاحة حالياً.</p>';
@@ -1317,14 +1352,14 @@ function renderQualitiesList(qualities, title, poster) {
           </svg>
           <span>مشاهدة</span>
         </button>
-        <a class="btn-download-direct" href="${escapeAttr(q.url)}" target="_blank" rel="noopener noreferrer" download title="تحميل مباشر بجودة ${escapeAttr(q.label)}">
+        ${q.downloadUrl ? `<a class="btn-download-direct" href="${escapeAttr(q.downloadUrl)}" target="_blank" rel="noopener noreferrer" title="فتح خيارات التحميل">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
             <polyline points="7 10 12 15 17 10"></polyline>
             <line x1="12" y1="15" x2="12" y2="3"></line>
           </svg>
-          <span>تحميل</span>
-        </a>
+          <span>خيارات التحميل</span>
+        </a>` : ''}
       </div>
     `;
 
@@ -1348,6 +1383,7 @@ function renderQualitiesList(qualities, title, poster) {
 function setBusy(busy) {
   searchBtn.disabled = busy;
   searchInput.disabled = busy;
+  if (searchTypeSelect) searchTypeSelect.disabled = busy;
   cancelBtn.classList.toggle('hidden', !busy);
   updateResetButtonVisibility();
 }
@@ -1385,7 +1421,7 @@ function escapeAttr(str) {
 async function resumeActiveJob(jobId) {
   if (!jobId) return;
   try {
-    const res = await fetch(`/akwam/jobs/${jobId}`);
+    const res = await fetch(`/media/jobs/${jobId}`);
     if (!res.ok) return;
     const snap = await res.json();
     if (['queued', 'discovering', 'processing', 'awaiting_selection'].includes(snap.status)) {
@@ -1409,6 +1445,7 @@ function restoreSearchState() {
     const queryParam = urlParams.get('q') || urlParams.get('search');
     if (queryParam && queryParam.trim()) {
       searchInput.value = queryParam.trim();
+      if (searchTypeSelect) searchTypeSelect.value = urlParams.get('type') || 'all';
       updateResetButtonVisibility();
       try {
         window.history.replaceState({}, document.title, window.location.pathname);
@@ -1419,14 +1456,16 @@ function restoreSearchState() {
       return;
     }
 
-    const savedResults = sessionStorage.getItem('akwam_last_results');
-    const savedQuery = sessionStorage.getItem('akwam_last_query');
-    const savedJobId = sessionStorage.getItem('akwam_last_job_id');
-    const scrollPos = sessionStorage.getItem('akwam_scroll_pos');
+    const savedResults = sessionStorage.getItem('media_last_results_v2');
+    const savedQuery = sessionStorage.getItem('media_last_query');
+    const savedSearchType = sessionStorage.getItem('media_last_search_type');
+    const savedJobId = sessionStorage.getItem('media_last_job_id_v2');
+    const scrollPos = sessionStorage.getItem('media_scroll_pos');
 
     if (savedQuery) {
       searchInput.value = savedQuery;
     }
+    if (searchTypeSelect && savedSearchType) searchTypeSelect.value = savedSearchType;
 
     if (savedResults) {
       const parsed = JSON.parse(savedResults);
@@ -1445,7 +1484,7 @@ function restoreSearchState() {
     if (scrollPos) {
       setTimeout(() => {
         window.scrollTo({ top: Number(scrollPos), behavior: 'smooth' });
-        sessionStorage.removeItem('akwam_scroll_pos');
+        sessionStorage.removeItem('media_scroll_pos');
       }, 150);
     }
 

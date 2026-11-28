@@ -1,7 +1,7 @@
 import { Movie } from '../domain/entities/movie.entity';
 import { Series } from '../domain/entities/series.entity';
 import { Episode } from '../domain/entities/episode.entity';
-import { SearchCandidate } from '../domain/entities/search-candidate.entity';
+import { MediaSearchType, SearchCandidate } from '../domain/entities/search-candidate.entity';
 import { ProgressState } from '../domain/entities/job.entity';
 
 export type ProgressCallback = (progress: Partial<ProgressState>) => void;
@@ -13,6 +13,7 @@ export interface IScraperService {
     search: string,
     signal?: AbortSignal,
     onProgress?: ProgressCallback,
+    searchType?: MediaSearchType,
   ): Promise<SearchCandidate[]>;
 
   processCandidates(

@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Akwam Watch & Theater Mode — Fully Responsive Cinematic Theme (v2.0)
+   Media Hub Watch Room — Responsive Media Player Theme
    ========================================================================== */
 
 /* ─── Page Base & Safe Areas ────────────────────────────────────────────── */
@@ -11,6 +11,10 @@
   position: relative;
   overflow-x: hidden;
   -webkit-tap-highlight-color: transparent;
+}
+
+.watch-page .player-wrap:not([data-source-type="video"]) > video {
+  display: none;
 }
 
 .watch-app {

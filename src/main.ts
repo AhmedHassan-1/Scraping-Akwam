@@ -1,3 +1,4 @@
+import * as Sentry from '@sentry/nestjs';
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { ConfigService } from '@nestjs/config';
@@ -14,8 +15,22 @@ import { AppModule } from './app.module';
 import { GlobalHttpExceptionFilter } from './presentation/filters/http-exception.filter';
 import { RequestIdMiddleware } from './presentation/middlewares/request-id.middleware';
 
+// ── Sentry Error Tracking & Performance Monitoring ────────────────────────
+const sentryDsn =
+  process.env.SENTRY_DSN ||
+  'https://96f6ef8096449d1735fc77fe620ce458@o4512323651174400.ingest.de.sentry.io/4512323705045072';
+
+if (sentryDsn) {
+  Sentry.init({
+    dsn: sentryDsn,
+    environment: process.env.SENTRY_ENVIRONMENT || process.env.NODE_ENV || 'production',
+    tracesSampleRate: parseFloat(process.env.SENTRY_TRACES_SAMPLE_RATE || '1.0'),
+  });
+}
+
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  Sentry.setupExpressErrorHandler(app);
   const config = app.get(ConfigService);
   const port = config.get<number>('port', 5000);
 
@@ -64,6 +79,8 @@ async function bootstrap() {
             'https://cdn.jsdelivr.net',
           ],
           imgSrc: ["'self'", 'data:', 'https:', 'blob:'],
+          frameSrc: ["'self'", 'https:'],
+          mediaSrc: ["'self'", 'https:', 'http:', 'blob:'],
           fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
           connectSrc: ["'self'", 'http:', 'https:'],
           objectSrc: ["'none'"],
@@ -130,36 +147,10 @@ async function bootstrap() {
 
   // ── Swagger / OpenAPI ────────────────────────────────────────────────────
   const swaggerConfig = new DocumentBuilder()
-    .setTitle('🎬 Akwam Scraper API (Clean Architecture & Hardened Security)')
-    .setDescription(
-      `### واجهة برمجة التطبيقات لجلب وسائط وروابط موقع أكوام (ak.sv)
-معمارية نظيفة مبنية بـ **NestJS** و **Upstash Redis** و **BullMQ** تتيح البحث واستخراج بيانات الأفلام والمسلسلات وروابط التحميل المباشرة بمختلف الجودات مع بث تقدم حي عبر Server-Sent Events (SSE).
-
----
-
-### 🚀 أنماط الاستخدام (Usage Modes):
-1. **النمط غير التزامني الموصى به (Async Job Flow):**
-   - **الخطوة 1:** إنشاء مهمة بحث \`POST /akwam/jobs\` والحصول على معرّف المهمة (\`id\`).
-   - **الخطوة 2:** متابعة التحديثات المباشرة عبر SSE: \`GET /akwam/jobs/:id/events\` (أو الاستعلام الدوري \`GET /akwam/jobs/:id\`).
-   - **الخطوة 3:** عند وصول الحالة إلى \`awaiting_selection\`، أرسل معرفات العناصر المراد معالجتها عبر \`POST /akwam/jobs/:id/start\`.
-   - **الخطوة 4:** استلام الروابط المباشرة وتفاصيل الجودات عند وصول الحالة إلى \`completed\`.
-
-2. **النمط التزامني القديم (Legacy Synchronous Flow):**
-   - \`POST /akwam?search=...\` يقوم بالبحث والمعالجة والانتظار حتى انتهاء كافة العمليات وإرجاع النتائج دفعة واحدة.
-
----
-
-### 🛡️ منظومة الأمان والتحقق المتقدمة (Security Stack):
-- **حماية من XSS وحقن النصوص:** تعقيم وحذف null bytes والوسوم البرمجية عبر Transform Decorators.
-- **حماية من تلوث البارامترات (HPP):** حظر وتوحيد مصفوفات الاستعلام عبر مكوّن \`hpp\`.
-- **حظر هجمات الحرمان من الخدمة (Body Limit):** تحديد سقف 100 كيلوبايت لحجم حمولة الـ JSON.
-- **حماية متقدمة من SSRF و DNS Rebinding:** فحص الـ DNS والتأكد من عدم الإشارة لعناوين الـ IP الخاصة أو Cloud Metadata (\`169.254.169.254\`).
-- **حماية من Clickjacking والتنصت:** ترويسات أمنية صارمة عبر \`helmet\` و Content Security Policy.
-- **تتبع الطلبات (X-Request-Id):** تعيين وتمرير معرّف فريد لكل طلب في الـ Headers ورسائل الاستجابة.
-- **مقاومة هجمات التوقيت (Timing-Attack Safe):** التحقق من كوكي الأدمن بدقة ثابتة \`crypto.timingSafeEqual\`.`,
-    )
+    .setTitle('Media Catalog API')
+    .setDescription('Search the configured media catalog, discover movies and series, follow episode pages, and extract playback sources. Search jobs run asynchronously and publish progress through server-sent events.')
     .setVersion('2.0.0')
-    .setContact('Akwam Scraper Dev Team', 'https://github.com/AhmedHassan', 'dev@example.com')
+    .setContact('Media Catalog Service', 'https://github.com/AhmedHassan', 'dev@example.com')
     .setLicense('MIT', 'https://opensource.org/licenses/MIT')
     .addServer(`http://localhost:${port}`, 'Local Development Server')
     .addCookieAuth('access_queue', {
@@ -183,7 +174,7 @@ async function bootstrap() {
       (req: express.Request, res: express.Response, next: express.NextFunction) => {
         const authHeader = req.headers.authorization;
         if (!authHeader || !authHeader.startsWith('Basic ')) {
-          res.setHeader('WWW-Authenticate', 'Basic realm="Akwam API Documentation"');
+          res.setHeader('WWW-Authenticate', 'Basic realm="Media Catalog API Documentation"');
           return res.status(401).send('Unauthorized: Authentication required');
         }
 
@@ -192,7 +183,7 @@ async function bootstrap() {
         const colonIndex = credentials.indexOf(':');
 
         if (colonIndex === -1) {
-          res.setHeader('WWW-Authenticate', 'Basic realm="Akwam API Documentation"');
+          res.setHeader('WWW-Authenticate', 'Basic realm="Media Catalog API Documentation"');
           return res.status(401).send('Unauthorized: Invalid credentials format');
         }
 
@@ -212,7 +203,7 @@ async function bootstrap() {
           crypto.timingSafeEqual(passBuf, expectedPassBuf);
 
         if (!isUserValid || !isPassValid) {
-          res.setHeader('WWW-Authenticate', 'Basic realm="Akwam API Documentation"');
+          res.setHeader('WWW-Authenticate', 'Basic realm="Media Catalog API Documentation"');
           return res.status(401).send('Unauthorized: Invalid username or password');
         }
 
@@ -223,7 +214,7 @@ async function bootstrap() {
 
   const document = SwaggerModule.createDocument(app, swaggerConfig);
   SwaggerModule.setup('api/docs', app, document, {
-    customSiteTitle: 'Akwam API Documentation',
+    customSiteTitle: 'Media Catalog API Documentation',
     swaggerOptions: {
       persistAuthorization: true,
       tagsSorter: 'alpha',
@@ -273,6 +264,7 @@ process.on('unhandledRejection', (reason: any) => {
     return;
   }
   console.error('Unhandled Rejection at:', reason);
+  Sentry.captureException(reason instanceof Error ? reason : new Error(String(reason)));
 });
 
 process.on('uncaughtException', (err: any) => {
@@ -297,6 +289,7 @@ process.on('uncaughtException', (err: any) => {
     return;
   }
   console.error('Uncaught Exception:', err);
+  Sentry.captureException(err);
   process.exit(1);
 });
 

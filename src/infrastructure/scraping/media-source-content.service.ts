@@ -8,18 +8,18 @@ import {
   ProgressCallback,
   EpisodeCompleteCallback,
 } from '../../core/interfaces/scraper.interface';
-import { AkwamHttpClient } from './akwam-http-client.service';
-import { AkwamDownloadResolverService } from './akwam-download-resolver.service';
+import { MediaSourceHttpClient } from './media-source-http-client.service';
+import { MediaPlaybackResolverService } from './media-playback-resolver.service';
 import { MediaDetailsParser } from './parsers/media-details.parser';
 import { DownloadLinksParser } from './parsers/download-links.parser';
 
 @Injectable()
-export class AkwamMediaService {
-  private readonly logger = new Logger(AkwamMediaService.name);
+export class MediaSourceMediaService {
+  private readonly logger = new Logger(MediaSourceMediaService.name);
 
   constructor(
-    private readonly httpClient: AkwamHttpClient,
-    private readonly downloadResolver: AkwamDownloadResolverService,
+    private readonly httpClient: MediaSourceHttpClient,
+    private readonly playbackResolver: MediaPlaybackResolverService,
   ) {}
 
   async processCandidates(
@@ -59,6 +59,8 @@ export class AkwamMediaService {
           });
         },
         onEpisodeComplete,
+        candidate.kind,
+        candidate.image,
       );
 
       if (!parsed) continue;
@@ -101,17 +103,21 @@ export class AkwamMediaService {
     signal?: AbortSignal,
     onDetailProgress?: (message: string) => void,
     onEpisodeComplete?: EpisodeCompleteCallback,
+    candidateKind?: SearchCandidate['kind'],
+    candidateImage = '',
   ): Promise<{ isSeries: boolean; movie?: Movie; series?: Series } | null> {
     const itemRes = await this.httpClient.get(link, { signal });
     const parsedDetails = MediaDetailsParser.parse(
       Buffer.from(itemRes.data),
       fallbackTitle,
       link,
+      candidateKind,
+      this.httpClient.siteOrigin,
     );
 
     if (parsedDetails.isSeries && parsedDetails.series && parsedDetails.episodeUrls) {
       return this.processSeriesEpisodes(
-        parsedDetails.series,
+        { ...parsedDetails.series, image: parsedDetails.series.image || candidateImage },
         parsedDetails.episodeUrls,
         signal,
         onDetailProgress,
@@ -121,7 +127,7 @@ export class AkwamMediaService {
 
     if (parsedDetails.movie) {
       return this.processMovieDetails(
-        parsedDetails.movie,
+        { ...parsedDetails.movie, image: parsedDetails.movie.image || candidateImage },
         signal,
         onDetailProgress,
       );
@@ -148,10 +154,14 @@ export class AkwamMediaService {
 
       const epRes = await this.httpClient.get(epLink, { signal });
       const epBuffer = Buffer.from(epRes.data);
-      const epTitle = DownloadLinksParser.parseEpisodeHeader(epBuffer);
-      const qualities = DownloadLinksParser.parseEpisodeQualities(epBuffer);
+      const epTitle = DownloadLinksParser.parseEpisodeHeader(epBuffer, series.title);
+      const qualities = DownloadLinksParser.parseEpisodeQualities(
+        epBuffer,
+        this.httpClient.siteOrigin,
+        epLink,
+      );
 
-      const resolvedQualities = await this.downloadResolver.resolveQualitiesSequential(
+      const resolvedQualities = await this.playbackResolver.resolveQualitiesSequential(
         qualities,
         signal,
         (qName) => {
@@ -186,8 +196,8 @@ export class AkwamMediaService {
     signal?: AbortSignal,
     onDetailProgress?: (message: string) => void,
   ): Promise<{ isSeries: boolean; movie: Movie }> {
-    onDetailProgress?.('جاري جلب روابط التحميل...');
-    movie.qualities = await this.downloadResolver.resolveQualitiesSequential(
+    onDetailProgress?.('جاري استخراج روابط المشاهدة...');
+    movie.qualities = await this.playbackResolver.resolveQualitiesSequential(
       movie.qualities,
       signal,
       (qName) => onDetailProgress?.(`جودة ${qName}`),

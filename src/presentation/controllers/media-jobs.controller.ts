@@ -39,8 +39,8 @@ import { IJobRepository } from '../../core/interfaces/job-repository.interface';
 import { IQueueProvider } from '../../core/interfaces/queue-provider.interface';
 
 @ApiTags('jobs')
-@Controller('akwam/jobs')
-export class AkwamJobsController {
+@Controller('media/jobs')
+export class MediaSourceJobsController {
   constructor(
     private readonly createJobUseCase: CreateJobUseCase,
     private readonly getJobSnapshotUseCase: GetJobSnapshotUseCase,
@@ -55,11 +55,11 @@ export class AkwamJobsController {
   @ApiOperation({
     summary: 'إنشاء مهمة بحث جديدة (Create Search Job)',
     description:
-      'يبدأ مرحلة استكشاف غير تزامنية (Discovery) تبحث في موقع أكوام عن العنوان المطلوب.\n\n' +
+      'يبدأ مرحلة استكشاف غير تزامنية تبحث في مصدر الوسائط عن العنوان المطلوب، مع دعم تصفية الأفلام والمسلسلات والحلقات.\n\n' +
       '**خطوات المتابعة:**\n' +
       '1. استلام معرّف المهمة `id` (UUID).\n' +
-      '2. الاستعلام عبر `GET /akwam/jobs/:id` أو الاشتراك في البث الحي `GET /akwam/jobs/:id/events`.\n' +
-      '3. عندما تصبح الحالة `awaiting_selection`، يتم استدعاء `POST /akwam/jobs/:id/start` بمعرفات العناصر المطلوبة.',
+      '2. الاستعلام عبر `GET /media/jobs/:id` أو الاشتراك في البث الحي `GET /media/jobs/:id/events`.\n' +
+      '3. عندما تصبح الحالة `awaiting_selection`، يتم استدعاء `POST /media/jobs/:id/start` بمعرفات العناصر المطلوبة.',
   })
   @ApiCookieAuth('access_queue')
   @ApiCreatedResponse({
@@ -80,6 +80,7 @@ export class AkwamJobsController {
   async createJob(@Body() dto: CreateJobDto, @Req() req: Request) {
     return this.createJobUseCase.execute(dto.search, {
       bypass: !!req.queueBypass,
+      searchType: dto.searchType,
     });
   }
 

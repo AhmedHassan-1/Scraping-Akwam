@@ -30,8 +30,8 @@ export default () => {
 
   return {
     port: parseInt(process.env.PORT || '3000', 10),
-    akwam: {
-      baseUrl: (process.env.AKWAM_BASE_URL || 'https://ak.sv').replace(/\/+$/, ''),
+    mediaSource: {
+      baseUrl: (process.env.MEDIA_SOURCE_URL || 'https://m.myseed.tv').replace(/\/+$/, ''),
     },
     redis: {
       url: redisUrl || undefined,
@@ -76,6 +76,13 @@ export default () => {
     swagger: {
       user: process.env.SWAGGER_USER || 'admin',
       password: process.env.SWAGGER_PASSWORD || 'admin123',
+    },
+    sentry: {
+      dsn:
+        process.env.SENTRY_DSN ||
+        'https://96f6ef8096449d1735fc77fe620ce458@o4512323651174400.ingest.de.sentry.io/4512323705045072',
+      environment: process.env.SENTRY_ENVIRONMENT || process.env.NODE_ENV || 'production',
+      tracesSampleRate: parseFloat(process.env.SENTRY_TRACES_SAMPLE_RATE || '1.0'),
     },
   };
 };

@@ -6,8 +6,10 @@ const watchPoster = $("#watchPoster");
 const qualitySection = $("#qualitySection");
 const qualitySelect = $("#qualitySelect");
 const downloadBtn = $("#downloadBtn");
+const sourceWatchLink = $("#sourceWatchLink");
 const playerHint = $("#playerHint");
 const video = $("#player");
+const playerWrap = video?.closest(".player-wrap");
 
 let player = null;
 let sources = [];
@@ -15,6 +17,8 @@ let currentIndex = 0;
 let errorCount = 0;
 let retryTimer = null;
 let data = null;
+let sourceEvents;
+let refreshed = false;
 
 /* ─────────────────────────────────────────────
    HELPERS
@@ -34,6 +38,57 @@ function isNonStreamable(url) {
   return /\.(rar|zip|torrent)(\?|$)/i.test(url.toLowerCase());
 }
 
+function buildStreamUrl(src, download = false, sequential = false) {
+  if (!src?.url) return "";
+  if (src.url.startsWith("/media/stream")) {
+    if (!download || src.url.includes("download=1")) return src.url;
+    return `${src.url}${src.url.includes("?") ? "&" : "?"}download=1`;
+  }
+  const params = new URLSearchParams({ url: src.url });
+  if (src.streamReferer) params.set("ref", src.streamReferer);
+  if (download) params.set("download", "1");
+  if (sequential) params.set("sequential", "1");
+  return `/media/stream?${params.toString()}`;
+}
+
+function mySeedWatchPage(src) {
+  for (const value of [src.watchPageUrl, src.url]) {
+    if (!value) continue;
+    try {
+      const url = new URL(value);
+      if (url.protocol !== "https:" || !/(^|\.)myseed\.tv$/i.test(url.hostname)) continue;
+      if (!/\/(?:watch|download)\/?$/.test(url.pathname)) continue;
+      url.pathname = url.pathname.replace(/\/(?:watch|download)\/?$/, "/watch/");
+      url.search = "";
+      url.hash = "";
+      return url.href;
+    } catch (_) {}
+  }
+  return "";
+}
+
+async function fetchDirectSources(src) {
+  const page = mySeedWatchPage(src);
+  if (!page) return [];
+
+  try {
+    const query = new URLSearchParams({ url: page });
+    const response = await fetch(`/media/playback?${query}`, { cache: "no-store" });
+    if (!response.ok) return [];
+    const { sources: resolved } = await response.json();
+    return resolved.map(item => ({
+      label: item.quality,
+      url: item.watchUrl,
+      watchPageUrl: page,
+      size: item.size,
+      mediaType: item.mediaType,
+      streamReferer: item.streamReferer,
+    }));
+  } catch (_) {
+    return [];
+  }
+}
+
 function showHint(msg) {
   if (!playerHint) return;
   playerHint.textContent = msg;
@@ -44,21 +99,37 @@ function hideHint() {
   playerHint.classList.add("hidden");
 }
 
-/* ─────────────────────────────────────────────
-   CORE SOURCE HANDLER
-   Streams via high-performance HTTP 206 Partial Content proxy
-   (guarantees video/mp4 MIME & inline headers across all browsers)
-   and assigns the direct CDN link to downloadBtn
-───────────────────────────────────────────── */
-
-async function applySource(index, preserveTime) {
+function applySource(index, preserveTime, sequential = false, resumePlayback) {
   const src = sources[index];
   if (!src) return;
 
   currentIndex = index;
+  sourceEvents?.abort();
+  sourceEvents = new AbortController();
+  const sourceType = src.mediaType;
+  if (playerWrap) playerWrap.dataset.sourceType = sourceType;
+  if (sourceWatchLink) {
+    const pageUrl = sourceType !== "video" ? (mySeedWatchPage(src) || src.watchPageUrl || src.url) : "";
+    sourceWatchLink.classList.toggle("hidden", !pageUrl);
+    if (pageUrl) sourceWatchLink.href = pageUrl;
+    else sourceWatchLink.removeAttribute("href");
+  }
   if (downloadBtn) {
-    downloadBtn.href = src.url;
-    downloadBtn.download = "";
+    const isDirectVideo = sourceType === "video";
+    const downloadUrl = isDirectVideo
+      ? buildStreamUrl(src, true)
+      : (src.downloadUrl || "");
+    downloadBtn.classList.toggle("hidden", !downloadUrl);
+    if (downloadUrl) downloadBtn.href = downloadUrl;
+    else downloadBtn.removeAttribute("href");
+    if (isDirectVideo) downloadBtn.setAttribute("download", "");
+    else downloadBtn.removeAttribute("download");
+    const label = downloadBtn.querySelector(".btn-download-text");
+    if (label) {
+      label.textContent = isDirectVideo
+        ? "تحميل الفيديو"
+        : "خيارات التحميل من MySeed";
+    }
   }
   if (watchSubtitle) {
     watchSubtitle.textContent = src.label + (src.size ? ` — ${src.size}` : "");
@@ -75,11 +146,20 @@ async function applySource(index, preserveTime) {
 
   hideHint();
 
+  if (sourceType !== "video") {
+    video?.pause();
+    showHint("تعذّر استخراج رابط فيديو مباشر. يمكنك فتح صفحة المصدر.");
+    return;
+  }
+
   const media = player?.media || video;
   if (!media) return;
 
   const savedTime = preserveTime ? (media.currentTime || 0) : 0;
-  const wasPlaying = preserveTime ? !media.paused : true;
+  const wasPlaying = resumePlayback ?? (preserveTime ? !media.paused : true);
+  const allowSequential = Boolean(mySeedWatchPage(src));
+  const signal = sourceEvents.signal;
+  let startupTimer;
 
   // ── reset ────────────────────────────────────────
   try { media.pause(); } catch (_) {}
@@ -88,6 +168,7 @@ async function applySource(index, preserveTime) {
 
   // ── canplay ──────────────────────────────────────
   function onCanPlay() {
+    clearTimeout(startupTimer);
     errorCount = 0;
     hideHint();
     if (savedTime > 1) {
@@ -102,33 +183,31 @@ async function applySource(index, preserveTime) {
     }
   }
 
-  media.addEventListener("canplay", onCanPlay, { once: true });
-
-  // ── error fallback ────────────────────────────────
-  function onMediaError() {
-    media.removeEventListener("canplay", onCanPlay);
-
-    // Fallback 1: If stream proxy had an issue, attempt direct CDN URL
-    if (media.src && media.src.includes("/akwam/stream")) {
-      console.warn("Stream proxy failed, trying direct CDN link fallback...");
-      media.src = src.url;
-      media.load();
-      media.addEventListener("canplay", onCanPlay, { once: true });
-      media.addEventListener("error", () => handleError(), { once: true });
-      return;
-    }
-
-    handleError();
+  function trySequential() {
+    if (!allowSequential || sequential || signal.aborted) return false;
+    applySource(index, false, true, wasPlaying);
+    showHint("جارٍ بدء البث المتتابع من بداية الفيديو…");
+    return true;
   }
 
-  media.addEventListener("error", onMediaError, { once: true });
+  const eventOptions = { once: true, signal };
+  media.addEventListener("canplay", onCanPlay, eventOptions);
+  media.addEventListener("error", () => {
+    clearTimeout(startupTimer);
+    media.removeEventListener("canplay", onCanPlay);
+    if (!trySequential()) void handleError(src, signal);
+  }, eventOptions);
 
-  // ── set stream URL (HTTP 206 Partial Content + video/mp4)
-  const streamUrl = src.url.startsWith("/akwam/stream")
-    ? src.url
-    : `/akwam/stream?url=${encodeURIComponent(src.url)}`;
+  // ── set stream URL (HTTP 206 Partial Content + video/mp4 via Plyr)
+  const streamUrl = buildStreamUrl(src, false, sequential);
   media.src = streamUrl;
   media.load();
+  if (allowSequential && !sequential) {
+    startupTimer = setTimeout(() => {
+      if (media.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) trySequential();
+    }, 8000);
+    signal.addEventListener("abort", () => clearTimeout(startupTimer), { once: true });
+  }
 
   // ── sync Plyr quality badge if supported ──────────
   const sz = qualitySize(src.label);
@@ -143,12 +222,30 @@ async function applySource(index, preserveTime) {
    ERROR HANDLER
 ───────────────────────────────────────────── */
 
-function handleError() {
+async function handleError(src, signal) {
   clearTimeout(retryTimer);
+  if (!refreshed && mySeedWatchPage(src)) {
+    refreshed = true;
+    showHint("جارٍ تحديث رابط الفيديو…");
+    const updated = await fetchDirectSources(src);
+    if (signal.aborted) return;
+    const byQuality = new Map(updated.map(item => [item.label, item]));
+    sources = sources.map(item => byQuality.get(item.label) || item);
+    if (byQuality.has(src.label)) {
+      applySource(currentIndex, true);
+      return;
+    }
+  }
+
   errorCount++;
 
   if (errorCount >= sources.length) {
-    showHint("تعذّر تشغيل الفيديو مباشرةً في المتصفح. يمكنك تحميله بالضغط على زر التحميل بالأسفل.");
+    showHint("تعذّر تشغيل رابط الفيديو. جرّب جودة أخرى أو افتح صفحة المصدر.");
+    const sourcePage = mySeedWatchPage(src);
+    if (sourceWatchLink && sourcePage) {
+      sourceWatchLink.href = sourcePage;
+      sourceWatchLink.classList.remove("hidden");
+    }
     errorCount = 0;
     return;
   }
@@ -169,6 +266,10 @@ function handleError() {
 ───────────────────────────────────────────── */
 
 function buildPlyr(startIndex) {
+  if (sources.every((source) => source.mediaType !== "video")) {
+    applySource(startIndex, false);
+    return;
+  }
   const sizes = sources.map((s) => qualitySize(s.label)).filter(Boolean);
   const unique = [...new Set(sizes)].sort((a, b) => b - a);
   const multi = sources.length > 1 && unique.length > 1;
@@ -227,7 +328,6 @@ function buildPlyr(startIndex) {
   try {
     if (typeof Plyr !== "undefined") {
       player = new Plyr(video, opts);
-      player.on("error", handleError);
 
       if (data?._poster) {
         player.on("ready", () => {
@@ -249,7 +349,7 @@ function buildPlyr(startIndex) {
    LOAD DATA
 ───────────────────────────────────────────── */
 
-function loadWatchData() {
+async function loadWatchData() {
   const params = new URLSearchParams(window.location.search);
   const qUrl = params.get("url");
   const qTitle = params.get("title");
@@ -265,7 +365,7 @@ function loadWatchData() {
   } else {
     let raw;
     try {
-      raw = sessionStorage.getItem("akwamWatch");
+      raw = sessionStorage.getItem("mediaWatchV2");
     } catch {
       raw = null;
     }
@@ -283,7 +383,12 @@ function loadWatchData() {
     }
   }
 
-  sources = (data.sources || []).filter((s) => s?.url?.startsWith("http"));
+  sources = (data.sources || [])
+    .filter((s) => s?.url?.startsWith("http"))
+    .map((s) => ({
+      ...s,
+      mediaType: s.mediaType || (/\.(mp4|m3u8|webm|mov)(?:[?#]|$)/i.test(s.url) ? "video" : "page"),
+    }));
   if (!sources.length) {
     location.href = "/";
     return;
@@ -293,13 +398,21 @@ function loadWatchData() {
   if (watchSubtitle) watchSubtitle.textContent = data.subtitle || "";
 
   if (data.poster) {
-    const proxyUrl = `/akwam/proxy-image?url=${encodeURIComponent(data.poster)}`;
+    const proxyUrl = `/media/proxy-image?url=${encodeURIComponent(data.poster)}`;
     data._poster = proxyUrl;
     if (watchPoster) {
       watchPoster.src = proxyUrl;
       watchPoster.classList.remove("hidden");
     }
     if (video) video.setAttribute("poster", proxyUrl);
+  }
+
+  if (sources.some(source => source.mediaType === "video")) {
+    sources = sources.filter(source => source.mediaType === "video");
+  } else {
+    showHint("جارٍ استخراج رابط الفيديو…");
+    const directSources = await fetchDirectSources(sources[0]);
+    if (directSources.length) sources = directSources;
   }
 
   let startIndex = 0;
@@ -369,14 +482,17 @@ document.addEventListener("DOMContentLoaded", () => {
   const copyText = document.getElementById("copyVideoLinkText");
   if (copyBtn) {
     copyBtn.addEventListener("click", async () => {
-      const currentUrl = sources[currentIndex]?.url || downloadBtn?.href;
+      const source = sources[currentIndex];
+      const currentUrl = source?.mediaType === "video"
+        ? source.url
+        : (source?.watchPageUrl || source?.url);
       if (!currentUrl || currentUrl === "#") return;
       try {
         await navigator.clipboard.writeText(currentUrl);
         if (copyText) copyText.textContent = "تم نسخ الرابط ✓";
         copyBtn.classList.add("copied");
         setTimeout(() => {
-          if (copyText) copyText.textContent = "نسخ الرابط المباشر";
+          if (copyText) copyText.textContent = "نسخ رابط المشاهدة";
           copyBtn.classList.remove("copied");
         }, 2200);
       } catch (_) {

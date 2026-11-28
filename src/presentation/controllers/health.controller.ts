@@ -1,5 +1,6 @@
 import { Controller, Get } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiOkResponse } from '@nestjs/swagger';
+import * as Sentry from '@sentry/nestjs';
 import { RedisService } from '../../redis/redis.service';
 import { HealthResponseDto } from '../../application/dtos/health-response.dto';
 
@@ -31,6 +32,26 @@ export class HealthController {
       status: 'ok',
       redis: redisStatus,
       uptime: process.uptime(),
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @ApiOperation({
+    summary: 'اختبار اتصال وتنبيهات Sentry (Sentry Integration Test)',
+    description:
+      'يرسل رسالة اختبارية وحدث تجريبي إلى لوحة تحكم Sentry للتأكد من وصول السجلات بشكل سليم.',
+  })
+  @Get('sentry-test')
+  sentryTest() {
+    const eventId = Sentry.captureMessage(
+      '🚀 Media Catalog Sentry test event: Sentry integration is responding.',
+      'info',
+    );
+
+    return {
+      success: true,
+      message: 'تم إرسال حدث اختباري إلى Sentry بنجاح! تفقد لوحة التحكم الخاصة بك في Sentry الآن.',
+      sentryEventId: eventId,
       timestamp: new Date().toISOString(),
     };
   }

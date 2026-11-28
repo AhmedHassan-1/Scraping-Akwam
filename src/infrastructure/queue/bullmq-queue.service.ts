@@ -8,10 +8,10 @@ import {
   QueueMetricsResult,
 } from '../../core/interfaces/queue-provider.interface';
 
-export type AkwamJobType = 'discover' | 'process';
+export type MediaSourceJobType = 'discover' | 'process';
 
-export interface AkwamJobPayload {
-  type: AkwamJobType;
+export interface MediaSourceJobPayload {
+  type: MediaSourceJobType;
   jobId: string;
   selectedIds?: number[];
 }
@@ -19,8 +19,8 @@ export interface AkwamJobPayload {
 @Injectable()
 export class BullMqQueueService implements IQueueProvider, OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(BullMqQueueService.name);
-  public queue!: Queue<AkwamJobPayload>;
-  public worker!: Worker<AkwamJobPayload>;
+  public queue!: Queue<MediaSourceJobPayload>;
+  public worker!: Worker<MediaSourceJobPayload>;
 
   constructor(
     private readonly redis: RedisService,
@@ -31,7 +31,7 @@ export class BullMqQueueService implements IQueueProvider, OnModuleInit, OnModul
     const connection = this.redis.getBullMqConnection();
     const concurrency = this.config.get<number>('queue.maxConcurrentJobs', 1);
 
-    this.queue = new Queue<AkwamJobPayload>('akwam-jobs', { connection });
+    this.queue = new Queue<MediaSourceJobPayload>('media-jobs', { connection });
     this.queue.on('error', (err) => {
       this.logger.warn(`BullMQ Queue Redis connection event: ${err.message}`);
     });
@@ -77,7 +77,7 @@ export class BullMqQueueService implements IQueueProvider, OnModuleInit, OnModul
     );
   }
 
-  private async getWaitingInRunOrder(): Promise<Job<AkwamJobPayload>[]> {
+  private async getWaitingInRunOrder(): Promise<Job<MediaSourceJobPayload>[]> {
     const prioritized = await this.queue.getJobs(['prioritized'], 0, -1, true);
     const waiting = await this.queue.getJobs(['waiting'], 0, -1, true);
     return [...prioritized, ...waiting];
