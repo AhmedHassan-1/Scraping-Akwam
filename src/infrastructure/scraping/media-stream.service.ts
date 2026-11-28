@@ -192,6 +192,74 @@ export class MediaSourceStreamService {
     return candidates;
   }
 
+  /**
+   * يتحقق من إمكانية الوصول للـ URL عبر HEAD request مع الـ Referer الصح.
+   * يرجع metadata الفيديو لو شغال، أو يرمي exception لو فاشل.
+   */
+  async verifyUrl(
+    targetUrl: string,
+    refParam?: string,
+  ): Promise<{ contentType: string; contentLength: number | null; acceptRanges: boolean }> {
+    const parsed = this.validateUrl(targetUrl);
+    const candidateReferers = this.resolveCandidateReferers(refParam, parsed);
+
+    return new Promise((resolve, reject) => {
+      const attempt = (refererIdx: number, redirectDepth = 0) => {
+        const client = parsed.protocol === 'https:' ? https : http;
+        const referer = candidateReferers[refererIdx] || `${parsed.origin}/`;
+
+        const req = client.request(
+          redirectDepth === 0 ? parsed : parsed,
+          {
+            method: 'HEAD',
+            headers: {
+              'User-Agent':
+                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+              Accept: '*/*',
+              Referer: referer,
+            },
+            timeout: 10000,
+          },
+          (res) => {
+            const status = res.statusCode || 0;
+            res.resume();
+
+            if ((status === 403 || status === 401) && refererIdx + 1 < candidateReferers.length) {
+              return attempt(refererIdx + 1, redirectDepth);
+            }
+
+            if ([301, 302, 303, 307, 308].includes(status) && res.headers.location && redirectDepth < 3) {
+              try {
+                this.validateUrl(new URL(res.headers.location, parsed).href);
+                return attempt(refererIdx, redirectDepth + 1);
+              } catch {
+                return reject(new Error('redirect غير مسموح به'));
+              }
+            }
+
+            if (status !== 200 && status !== 206) {
+              return reject(new Error(`CDN رجع ${status}`));
+            }
+
+            const ct = res.headers['content-type'] || '';
+            const cl = res.headers['content-length'];
+            resolve({
+              contentType: ct,
+              contentLength: cl ? parseInt(cl, 10) : null,
+              acceptRanges: res.headers['accept-ranges'] === 'bytes',
+            });
+          },
+        );
+
+        req.on('error', (err) => reject(new Error(`تعذر الاتصال: ${err.message}`)));
+        req.on('timeout', () => { req.destroy(); reject(new Error('انتهت مهلة التحقق')); });
+        req.end();
+      };
+
+      attempt(0);
+    });
+  }
+
   streamVideo(targetUrl: string, req: Request, res: Response): void {
     const parsed = this.validateUrl(targetUrl);
 
@@ -199,9 +267,10 @@ export class MediaSourceStreamService {
     const sequential = !isDownload && req.query?.sequential === '1';
     const chunkParam = (req.query?.chunk as string | undefined) || undefined;
     const rawRange = req.headers.range;
-    const targetRange = sequential ? undefined : !isDownload && chunkParam
-      ? this.resolveBoundedRange(rawRange, chunkParam)
-      : rawRange;
+    // دايماً نطبق الـ chunking — حتى لو مفيش chunk param (default 3MB)
+    const targetRange = sequential ? undefined : isDownload
+      ? rawRange
+      : this.resolveBoundedRange(rawRange, chunkParam);
 
     const clientUserAgent =
       req.headers['user-agent'] ||
