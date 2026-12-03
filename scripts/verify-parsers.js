@@ -5,6 +5,12 @@ const { DownloadLinksParser } = require('../dist/infrastructure/scraping/parsers
 const { MediaSourceSearchService } = require('../dist/infrastructure/scraping/media-source-search.service');
 const { MediaPlaybackResolverService } = require('../dist/infrastructure/scraping/media-playback-resolver.service');
 const { MediaSourceStreamService } = require('../dist/infrastructure/scraping/media-stream.service');
+const {
+  fetchMoovAndFtyp,
+  buildMp4SegmentPlan,
+  buildMediaSegment,
+} = require('../dist/infrastructure/scraping/mp4-fragmenter');
+const { MediaHlsService } = require('../dist/infrastructure/scraping/media-hls.service');
 
 const origin = 'https://m.myseed.tv';
 const seriesUrl = `${origin}/selary/%D9%85%D8%B3%D9%84%D8%B3%D9%84-%D9%83%D9%88%D9%81%D9%8A%D8%AF-25/`;
@@ -221,6 +227,93 @@ async function main() {
     (error) => error.getStatus?.() === 400,
     'unapproved video hosts are rejected',
   );
+
+  // Verify pure-TS MP4 moov parser + fMP4 keyframe segmenter + MediaHlsService
+  const box = (type, ...parts) => {
+    const payload = Buffer.concat(parts);
+    const hdr = Buffer.alloc(8);
+    hdr.writeUInt32BE(8 + payload.length, 0);
+    hdr.write(type, 4, 4, 'ascii');
+    return Buffer.concat([hdr, payload]);
+  };
+  const fullBox = (type, ver, flags, ...parts) => {
+    const vh = Buffer.from([ver, (flags >>> 16) & 0xff, (flags >>> 8) & 0xff, flags & 0xff]);
+    return box(type, vh, ...parts);
+  };
+  const u32 = (n) => { const b = Buffer.alloc(4); b.writeUInt32BE(n >>> 0, 0); return b; };
+
+  const samplePayloads = Array.from({ length: 12 }, (_, i) => Buffer.alloc(64, i + 1));
+  const mdatBox = box('mdat', ...samplePayloads);
+  const ftypBox = box('ftyp', Buffer.from('isom', 'ascii'), u32(0x200), Buffer.from('isommp41', 'ascii'));
+
+  // Build synthetic moov placed AFTER mdat (non-faststart layout)
+  const mdatDataStart = ftypBox.length + 8;
+  const stcoOffsets = [];
+  let cursor = mdatDataStart;
+  for (const s of samplePayloads) {
+    stcoOffsets.push(u32(cursor));
+    cursor += s.length;
+  }
+
+  const mvhdPayload = Buffer.alloc(96);
+  mvhdPayload.writeUInt32BE(1000, 8);  // timescale = 1000
+  mvhdPayload.writeUInt32BE(12000, 12); // duration = 12s
+  mvhdPayload.writeUInt32BE(2, 92);    // next_track_ID
+  const mvhd = fullBox('mvhd', 0, 0, mvhdPayload);
+
+  const tkhdPayload = Buffer.alloc(80);
+  tkhdPayload.writeUInt32BE(1, 8);     // track_ID = 1
+  tkhdPayload.writeUInt32BE(12000, 16);
+  const tkhd = fullBox('tkhd', 0, 3, tkhdPayload);
+
+  const mdhdPayload = Buffer.alloc(20);
+  mdhdPayload.writeUInt32BE(1000, 8);  // timescale = 1000
+  mdhdPayload.writeUInt32BE(12000, 12);
+  const mdhd = fullBox('mdhd', 0, 0, mdhdPayload);
+  const hdlr = fullBox('hdlr', 0, 0, u32(0), Buffer.from('vide', 'ascii'), Buffer.alloc(12));
+  const stsd = fullBox('stsd', 0, 0, u32(1), box('avc1', Buffer.alloc(24)));
+  const stts = fullBox('stts', 0, 0, u32(1), u32(12), u32(1000)); // 12 samples * 1s = 12s
+  const stss = fullBox('stss', 0, 0, u32(2), u32(1), u32(7));       // keyframes at sample 0 and 6 (t=0s and t=6s)
+  const stsc = fullBox('stsc', 0, 0, u32(1), u32(1), u32(1), u32(1));
+  const stsz = fullBox('stsz', 0, 0, u32(64), u32(12));
+  const stco = fullBox('stco', 0, 0, u32(12), ...stcoOffsets);
+  const stbl = box('stbl', stsd, stts, stss, stsc, stsz, stco);
+  const minf = box('minf', fullBox('vmhd', 0, 1, Buffer.alloc(8)), stbl);
+  const trak = box('trak', tkhd, box('mdia', mdhd, hdlr, minf));
+  const moovBox = box('moov', mvhd, trak);
+  const syntheticMp4 = Buffer.concat([ftypBox, mdatBox, moovBox]);
+
+  const fakeRangeFetch = async (start, end) => syntheticMp4.subarray(start, end + 1);
+  const initSlice = await fakeRangeFetch(0, Math.min(128, syntheticMp4.length - 1));
+  const { moovBuf } = await fetchMoovAndFtyp(fakeRangeFetch, initSlice, syntheticMp4.length);
+  const plan = buildMp4SegmentPlan(moovBuf, 6, syntheticMp4.length);
+  assert.equal(plan.segments.length, 2, '12s video with keyframes at 0s and 6s splits into 2 HLS segments');
+  assert.equal(plan.initSegment.toString('ascii', 4, 8), 'ftyp', 'synthesized init.mp4 begins with ftyp');
+  const seg1 = await buildMediaSegment(plan, 1, fakeRangeFetch);
+  assert.equal(seg1.toString('ascii', 4, 8), 'styp', 'synthesized .m4s segment begins with styp');
+
+  const hlsSvc = new MediaHlsService({
+    validateUrl: (u) => streamService.validateUrl(u),
+    resolveCandidateReferers: () => ['https://d.myseed.tv/'],
+    fetchBufferWithReferers: async (u, opts = {}) => {
+      const m = String(opts.range || '').match(/^bytes=(\d+)-(\d+)$/);
+      const s = m ? parseInt(m[1], 10) : 0;
+      const e = m ? Math.min(parseInt(m[2], 10), syntheticMp4.length - 1) : syntheticMp4.length - 1;
+      return {
+        statusCode: 206,
+        headers: {
+          'content-type': 'video/mp4',
+          'content-range': `bytes ${s}-${e}/${syntheticMp4.length}`,
+        },
+        body: syntheticMp4.subarray(s, e + 1),
+        finalUrl: new URL(u),
+        referer: 'https://d.myseed.tv/',
+      };
+    },
+  });
+  const m3u8Res = await hlsSvc.getPlaylist('https://cdn.myseed.tv/demo.mp4', undefined, '6');
+  assert(m3u8Res.content.includes('/media/hls/init.mp4?'), 'HLS playlist references init.mp4');
+  assert(m3u8Res.content.includes('/media/hls/seg/0.m4s?') && m3u8Res.content.includes('/media/hls/seg/1.m4s?'), 'HLS playlist lists time segments');
 
   console.log('Parser and source flow verification passed.');
 }

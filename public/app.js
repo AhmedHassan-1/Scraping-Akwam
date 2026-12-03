@@ -990,6 +990,60 @@ function cleanEpisodeTitle(rawTitle, index) {
   return clean;
 }
 
+const WATCH_HISTORY_KEY = 'media_watch_history_v1';
+
+function readWatchHistory() {
+  try {
+    const raw = localStorage.getItem(WATCH_HISTORY_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function computeWatchHistoryKey(title, sources) {
+  const arr = Array.isArray(sources) ? sources : [];
+  for (const s of arr) {
+    if (s?.watchPageUrl) {
+      try {
+        const u = new URL(s.watchPageUrl);
+        const normPath = decodeURIComponent(u.pathname).replace(/\/+$/, '').toLowerCase();
+        return `page:${u.origin.toLowerCase()}${normPath}`;
+      } catch (_) {}
+    }
+  }
+  const cleanTitle = String(title || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  if (cleanTitle) return `title:${cleanTitle}`;
+  if (arr[0]?.url) {
+    try {
+      const u = new URL(arr[0].url);
+      return `url:${u.origin.toLowerCase()}${u.pathname}`;
+    } catch (_) {}
+  }
+  return '';
+}
+
+function formatResumeTime(totalSec) {
+  const sec = Math.max(0, Math.floor(Number(totalSec) || 0));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  const mm = String(m).padStart(2, '0');
+  const ss = String(s).padStart(2, '0');
+  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+function getSavedWatchEntry(title, sources) {
+  const key = computeWatchHistoryKey(title, sources);
+  if (!key) return null;
+  const history = readWatchHistory();
+  const entry = history[key];
+  if (!entry || !Number.isFinite(entry.time) || entry.time < 5) return null;
+  return { key, ...entry };
+}
+
 function openWatchPage(payload) {
   try {
     sessionStorage.setItem('media_scroll_pos', window.scrollY.toString());
@@ -1077,6 +1131,9 @@ function renderItemCard(
     .join('');
 
   const allQualities = isSeries ? [] : extractQualities(item);
+  const movieResume = !isSeries && allQualities.length
+    ? getSavedWatchEntry(item.Title, allQualities)
+    : null;
   const epCount = Array.isArray(episodes) ? episodes.length : 0;
 
   card.innerHTML = `
@@ -1099,6 +1156,7 @@ function renderItemCard(
             : `<div class="movie-capsule-top-bar">
                  <div class="movie-pill-badge">🎬 فيلم</div>
                  <div class="movie-capsule-controls">
+                   ${movieResume ? `<span class="resume-progress-chip">⏱ متوقف عند ${formatResumeTime(movieResume.time)}</span>` : ''}
                    ${allQualities.length ? `<span class="movie-q-badge">${allQualities.length} مصادر مشاهدة</span>` : ''}
                    <span class="movie-toggle-arrow" aria-label="عرض/إخفاء روابط الفيلم">
                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
@@ -1113,7 +1171,7 @@ function renderItemCard(
         ${
           allQualities.length
             ? `<div class="result-actions-top">
-            <button type="button" class="btn-watch watch-all-btn">▶ مشاهدة الفيلم</button>
+            <button type="button" class="btn-watch watch-all-btn">${movieResume ? `▶ استكمال (${formatResumeTime(movieResume.time)})` : '▶ مشاهدة الفيلم'}</button>
           </div>`
             : ''
         }
@@ -1185,9 +1243,37 @@ function renderItemCard(
     const accordionList = document.createElement('div');
     accordionList.className = 'episodes-accordion-list';
 
+    const seriesPlaylist = [];
+    const playlistIndexByEp = new Map();
+    sortedEpisodes.forEach((epItem, epIdx) => {
+      const epQs = extractQualities(epItem);
+      if (!epQs.length) return;
+      const epNum = extractEpisodeNumber(epItem, epIdx);
+      const cleanT = cleanEpisodeTitle(epItem.Title, epIdx);
+      const watchTitle = cleanT.startsWith(item.Title) ? cleanT : `${item.Title} — ${cleanT}`;
+      playlistIndexByEp.set(epIdx, seriesPlaylist.length);
+      seriesPlaylist.push({
+        episodeNumber: epNum,
+        title: watchTitle,
+        shortTitle: `الحلقة ${epNum}`,
+        episodeTitle: cleanT,
+        poster: item.Image || '',
+        sources: epQs,
+      });
+    });
+
     sortedEpisodes.forEach((ep, idx) => {
+      const playlistIdx = playlistIndexByEp.has(idx) ? playlistIndexByEp.get(idx) : -1;
       accordionList.appendChild(
-        renderEpisodeAccordion(ep, item.Image, item.Title, idx, previouslyOpenKeys),
+        renderEpisodeAccordion(
+          ep,
+          item.Image,
+          item.Title,
+          idx,
+          previouslyOpenKeys,
+          seriesPlaylist,
+          playlistIdx,
+        ),
       );
     });
 
@@ -1237,7 +1323,15 @@ function renderItemCard(
  * Clicking the rectangle or arrow toggles it open/closed.
  * Each quality row enables direct streaming in Plyr.io or direct downloading.
  */
-function renderEpisodeAccordion(ep, seriesPoster, seriesTitle, index, previouslyOpenKeys) {
+function renderEpisodeAccordion(
+  ep,
+  seriesPoster,
+  seriesTitle,
+  index,
+  previouslyOpenKeys,
+  seriesPlaylist = [],
+  playlistIndex = -1,
+) {
   const item = document.createElement('div');
   item.className = 'episode-accordion-item';
   const qualities = extractQualities(ep);
@@ -1248,6 +1342,7 @@ function renderEpisodeAccordion(ep, seriesPoster, seriesTitle, index, previously
   const epTitle = cleanEpisodeTitle(ep.Title, index);
   const watchTitle = epTitle.startsWith(seriesTitle) ? epTitle : `${seriesTitle} — ${epTitle}`;
   const epKey = `${seriesTitle}_${epNum}`;
+  const epResume = qualities.length ? getSavedWatchEntry(watchTitle, qualities) : null;
   item.dataset.epKey = epKey;
 
   // Restore open state if previously open during live SSE stream updates!
@@ -1262,12 +1357,13 @@ function renderEpisodeAccordion(ep, seriesPoster, seriesTitle, index, previously
         <span class="episode-title-text">${escapeHtml(epTitle)}</span>
       </div>
       <div class="episode-header-left">
+        ${epResume ? `<span class="resume-progress-chip">⏱ ${formatResumeTime(epResume.time)}</span>` : ''}
         <span class="episode-badge-qualities">${escapeHtml(qBadgeText)}</span>
-        <button type="button" class="btn-episode-quick-watch" title="مشاهدة الحلقة">
+        <button type="button" class="btn-episode-quick-watch" title="${epResume ? 'استكمال مشاهدة الحلقة' : 'مشاهدة الحلقة'}">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
             <polygon points="5 3 19 12 5 21 5 3"></polygon>
           </svg>
-          <span>مشاهدة</span>
+          <span>${epResume ? 'استكمال' : 'مشاهدة'}</span>
         </button>
         <span class="episode-chevron-btn" aria-label="عرض الجودات">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
@@ -1283,8 +1379,13 @@ function renderEpisodeAccordion(ep, seriesPoster, seriesTitle, index, previously
   const body = item.querySelector('.episode-body');
   const quickWatchBtn = item.querySelector('.btn-episode-quick-watch');
 
+  const playlistContext =
+    seriesPlaylist.length > 0 && playlistIndex >= 0
+      ? { playlist: seriesPlaylist, currentEpisodeIndex: playlistIndex }
+      : null;
+
   body.appendChild(
-    renderQualitiesList(qualities, watchTitle, seriesPoster),
+    renderQualitiesList(qualities, watchTitle, seriesPoster, playlistContext),
   );
 
   function toggle() {
@@ -1316,6 +1417,7 @@ function renderEpisodeAccordion(ep, seriesPoster, seriesTitle, index, previously
           poster: seriesPoster,
           sources: qualities,
           startQuality: qualities[0].label,
+          ...(playlistContext || {}),
         });
       });
     }
@@ -1324,7 +1426,7 @@ function renderEpisodeAccordion(ep, seriesPoster, seriesTitle, index, previously
   return item;
 }
 
-function renderQualitiesList(qualities, title, poster) {
+function renderQualitiesList(qualities, title, poster, playlistContext = null) {
   const wrap = document.createElement('div');
   wrap.className = 'qualities';
   wrap.innerHTML = '<div class="qualities-title">المشاهدة والتحميل</div>';
@@ -1370,6 +1472,7 @@ function renderQualitiesList(qualities, title, poster) {
         poster,
         sources: qualities,
         startQuality: q.label,
+        ...(playlistContext || {}),
       });
     });
 

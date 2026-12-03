@@ -23,6 +23,7 @@ import { MediaPlaybackResolverService } from '../infrastructure/scraping/media-p
 import { MediaSourceMediaService } from '../infrastructure/scraping/media-source-content.service';
 import { MediaSourceImageProxyService } from '../infrastructure/scraping/media-image-proxy.service';
 import { MediaSourceStreamService } from '../infrastructure/scraping/media-stream.service';
+import { MediaHlsService } from '../infrastructure/scraping/media-hls.service';
 import { LegacyResponseFormatter } from '../infrastructure/scraping/legacy-response-formatter.service';
 import { MediaSourceHtmlScraperService } from '../infrastructure/scraping/media-source-scraper.service';
 
@@ -57,6 +58,7 @@ import { MediaSourceJobProcessor } from '../infrastructure/queue/media-job.proce
     MediaSourceMediaService,
     MediaSourceImageProxyService,
     MediaSourceStreamService,
+    MediaHlsService,
     LegacyResponseFormatter,
     MediaSourceHtmlScraperService,
 

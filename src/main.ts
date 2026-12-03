@@ -81,6 +81,7 @@ async function bootstrap() {
           imgSrc: ["'self'", 'data:', 'https:', 'blob:'],
           frameSrc: ["'self'", 'https:'],
           mediaSrc: ["'self'", 'https:', 'http:', 'blob:'],
+          workerSrc: ["'self'", 'blob:'],
           fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
           connectSrc: ["'self'", 'http:', 'https:'],
           objectSrc: ["'none'"],

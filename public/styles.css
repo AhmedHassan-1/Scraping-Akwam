@@ -1661,6 +1661,17 @@ button:disabled {
   flex-shrink: 0;
 }
 
+.resume-progress-chip {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  border-radius: 9999px;
+  padding: 0.22rem 0.65rem;
+  white-space: nowrap;
+}
+
 .episode-badge-qualities {
   font-size: 0.78rem;
   font-weight: 600;

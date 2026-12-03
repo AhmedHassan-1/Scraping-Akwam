@@ -1,6 +1,8 @@
 import {
+  BadRequestException,
   Controller,
   Get,
+  Param,
   Query,
   Req,
   Res,
@@ -23,9 +25,11 @@ import { UserRateLimitGuard } from '../../queue/user-rate-limit.guard';
 import { RateLimit } from '../../queue/rate-limit.decorator';
 import { ProxyImageDto } from '../../application/dtos/proxy-image.dto';
 import { StreamVideoDto } from '../../application/dtos/stream-video.dto';
+import { HlsStreamDto } from '../../application/dtos/hls-stream.dto';
 import { ErrorResponseDto } from '../../application/dtos/error-response.dto';
 import { ProxyImageUseCase } from '../../application/use-cases/proxy-image.use-case';
 import { MediaSourceStreamService } from '../../infrastructure/scraping/media-stream.service';
+import { MediaHlsService } from '../../infrastructure/scraping/media-hls.service';
 import { MediaPlaybackResolverService } from '../../infrastructure/scraping/media-playback-resolver.service';
 
 @ApiTags('utils')
@@ -34,6 +38,7 @@ export class MediaSourceProxyController {
   constructor(
     private readonly proxyImageUseCase: ProxyImageUseCase,
     private readonly streamService: MediaSourceStreamService,
+    private readonly hlsService: MediaHlsService,
     private readonly playbackResolver: MediaPlaybackResolverService,
   ) {}
 
@@ -123,10 +128,13 @@ export class MediaSourceProxyController {
     const referer = dto.ref || `${parsed.origin}/`;
     const proxyParams = new URLSearchParams({ url: dto.url, chunk: '3' });
     if (dto.ref) proxyParams.set('ref', dto.ref);
+    const hlsParams = new URLSearchParams({ url: dto.url, seg: '6' });
+    if (dto.ref) hlsParams.set('ref', dto.ref);
     return {
       url: dto.url,
       referer,
       proxyUrl: `/media/stream?${proxyParams.toString()}`,
+      hlsUrl: `/media/hls/playlist.m3u8?${hlsParams.toString()}`,
     };
   }
 
@@ -231,5 +239,75 @@ export class MediaSourceProxyController {
     @Res() res: Response,
   ) {
     this.streamService.streamVideo(dto.url, req, res);
+  }
+
+  @ApiOperation({
+    summary: 'قائمة تشغيل HLS مقسمة حسب المدة الزمنية (Duration-Segmented HLS Playlist)',
+    description:
+      'يحلل ترويسة الفيديو فقط (moov) عبر طلبات Range محدودة ويُنتج قائمة HLS (fMP4) مقسمة إلى أجزاء زمنية (الافتراضي 6 ثوانٍ لكل جزء)، لتقليل الضغط على المتصفح وجلب المقاطع حسب موضع المشاهدة فقط.',
+  })
+  @ApiOkResponse({ description: 'قائمة تشغيل M3U8 صالحة لمشغل hls.js' })
+  @ApiBadRequestResponse({ description: 'الرابط غير مسموح به أو غير صالح', type: ErrorResponseDto })
+  @Get('hls/playlist.m3u8')
+  async getHlsPlaylist(@Query() dto: HlsStreamDto, @Res() res: Response) {
+    const result = await this.hlsService.getPlaylist(dto.url, dto.ref, dto.seg);
+    res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
+    res.setHeader('Cache-Control', 'private, max-age=120');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    if (result.durationSec !== undefined) {
+      res.setHeader('X-Media-Duration', String(result.durationSec.toFixed(3)));
+    }
+    if (result.segmentCount !== undefined) {
+      res.setHeader('X-Media-Segments', String(result.segmentCount));
+    }
+    res.send(result.content);
+  }
+
+  @ApiOperation({
+    summary: 'مقطع التهيئة الأولي لـ fMP4 (HLS Initialization Segment)',
+  })
+  @Get('hls/init.mp4')
+  async getHlsInit(@Query() dto: HlsStreamDto, @Res() res: Response) {
+    const initBuf = await this.hlsService.getInitSegment(dto.url, dto.ref, dto.seg);
+    res.setHeader('Content-Type', 'video/mp4');
+    res.setHeader('Content-Length', initBuf.length);
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.send(initBuf);
+  }
+
+  @ApiOperation({
+    summary: 'جلب جزء فيديو زمني محدد (On-Demand fMP4 Segment)',
+  })
+  @Get('hls/seg/:segment')
+  async getHlsSegment(
+    @Param('segment') segment: string,
+    @Query() dto: HlsStreamDto,
+    @Res() res: Response,
+  ) {
+    const match = segment.match(/^(\d+)\.m4s$/);
+    if (!match) {
+      throw new BadRequestException('صيغة معرف الجزء غير صالحة');
+    }
+    const index = parseInt(match[1], 10);
+    const segBuf = await this.hlsService.getMediaSegment(dto.url, dto.ref, dto.seg, index);
+    res.setHeader('Content-Type', 'video/iso.segment');
+    res.setHeader('Content-Length', segBuf.length);
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.send(segBuf);
+  }
+
+  @ApiOperation({
+    summary: 'بروكسي مقاطع ومفاتيح HLS لقوائم m3u8 الخارجية',
+  })
+  @Get('hls/proxy')
+  async proxyHlsAsset(@Query() dto: HlsStreamDto, @Res() res: Response) {
+    const { body, contentType } = await this.hlsService.proxyUpstreamHlsAsset(dto.url, dto.ref);
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Length', body.length);
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.send(body);
   }
 }

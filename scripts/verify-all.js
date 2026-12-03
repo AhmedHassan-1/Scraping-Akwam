@@ -57,15 +57,26 @@ async function main() {
 
   const appJs = await request('GET', '/app.js');
   check(appJs.status === 200 && appJs.body.includes('searchType'), 'browser client is served with typed search support');
+  check(appJs.body.includes('media_watch_history_v1'), 'browser client persists watch history for resume badges');
   const styles = await request('GET', '/styles.css');
   check(styles.status === 200 && styles.body.includes('.search-type-select'), 'search filter styles are served');
+  check(styles.body.includes('.resume-progress-chip'), 'resume badge styles are served');
 
   const watch = await request('GET', '/watch.html');
   check(watch.status === 200 && watch.body.includes('<video id="player"') && !watch.body.includes('<iframe'), 'watch page serves an HTML video element');
+  check(watch.body.includes('/vendor/hls/hls.min.js'), 'watch page loads hls.js for duration-segmented playback');
+  check(watch.body.includes('id="resumeBanner"') && watch.body.includes('id="startFromBeginningBtn"'), 'watch page exposes resume banner and start-from-beginning button');
+  check(watch.body.includes('id="episodeNavBar"') && watch.body.includes('id="nextEpisodeOverlay"'), 'watch page exposes episode navigation and auto-next countdown overlay');
+  const watchCss = await request('GET', '/watch.css');
+  check(watchCss.status === 200 && watchCss.body.includes('.resume-banner') && watchCss.body.includes('.next-episode-overlay'), 'watch page styles resume banner and auto-next overlay');
   const watchJs = await request('GET', '/watch.js');
   check(watchJs.status === 200 && watchJs.body.includes('new Plyr(video, opts)'), 'watch client initializes Plyr');
+  check(watchJs.body.includes('/media/hls/playlist.m3u8'), 'watch client requests HLS time-segmented playlist');
+  check(watchJs.body.includes('media_watch_history_v1') && watchJs.body.includes('switchToEpisode'), 'watch client implements resume playback and episode switching');
   const plyr = await request('GET', '/vendor/plyr/plyr.polyfilled.js');
   check(plyr.status === 200 && String(plyr.headers['content-type']).includes('javascript'), 'local player library is served');
+  const hlsLib = await request('GET', '/vendor/hls/hls.min.js');
+  check(hlsLib.status === 200 && String(hlsLib.headers['content-type']).includes('javascript'), 'local hls.js library is served');
 
   const docs = await request('GET', '/api/docs');
   check(docs.status === 401, 'Swagger documentation is protected by configured basic authentication');
@@ -78,6 +89,12 @@ async function main() {
 
   const blockedStream = await request('GET', `/media/stream?url=${encodeURIComponent('https://video.example.invalid/sample.mp4')}`);
   check(blockedStream.status === 400, 'stream proxy rejects an unapproved host before connecting');
+
+  const blockedHls = await request('GET', `/media/hls/playlist.m3u8?url=${encodeURIComponent('https://video.example.invalid/sample.mp4')}`);
+  check(blockedHls.status === 400, 'HLS playlist endpoint rejects an unapproved host');
+
+  const badHlsSeg = await request('GET', `/media/hls/seg/invalid?url=${encodeURIComponent('https://cdn.myseed.tv/sample.mp4')}`);
+  check(badHlsSeg.status === 400, 'HLS segment endpoint rejects malformed segment identifiers');
 
   const blockedPlayback = await request('GET', '/media/playback?url=' + encodeURIComponent('https://video.example.invalid/sample/watch/'));
   check(blockedPlayback.status === 400, 'playback refresh rejects a watch page outside the configured source');

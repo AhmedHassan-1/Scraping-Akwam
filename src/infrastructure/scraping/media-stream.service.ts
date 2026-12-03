@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Injectable,
   Logger,
+  OnModuleDestroy,
 } from '@nestjs/common';
 import { Request, Response } from 'express';
 import * as http from 'http';
@@ -9,9 +10,35 @@ import * as https from 'https';
 import { URL } from 'url';
 import { pipeline } from 'stream';
 
+export class RangeIgnoredError extends Error {
+  constructor(message = 'الخادم المصدر تجاهل طلب النطاق (Range)') {
+    super(message);
+    this.name = 'RangeIgnoredError';
+  }
+}
+
 @Injectable()
-export class MediaSourceStreamService {
+export class MediaSourceStreamService implements OnModuleDestroy {
   private readonly logger = new Logger(MediaSourceStreamService.name);
+
+  private readonly httpKeepAliveAgent = new http.Agent({
+    keepAlive: true,
+    maxSockets: 12,
+    maxFreeSockets: 6,
+    keepAliveMsecs: 15000,
+  });
+
+  private readonly httpsKeepAliveAgent = new https.Agent({
+    keepAlive: true,
+    maxSockets: 12,
+    maxFreeSockets: 6,
+    keepAliveMsecs: 15000,
+  });
+
+  onModuleDestroy(): void {
+    this.httpKeepAliveAgent.destroy();
+    this.httpsKeepAliveAgent.destroy();
+  }
 
   // Progressive chunk size: 3MB (3,145,728 bytes).
   // Balances instant playback startup (<200ms) with smooth, buffer-efficient playback.
@@ -166,7 +193,7 @@ export class MediaSourceStreamService {
     return parsed;
   }
 
-  private resolveCandidateReferers(
+  resolveCandidateReferers(
     rawRef: string | undefined,
     parsedTarget: URL,
   ): string[] {
@@ -190,6 +217,232 @@ export class MediaSourceStreamService {
       if (!candidates.includes(origin)) candidates.push(origin);
     }
     return candidates;
+  }
+
+  /**
+   * Fetches a bounded buffer (or Range slice) from an approved video/HLS host with Referer rotation,
+   * SSRF-safe redirects, and automatic retries if a CDN edge intermittently ignores Range (HTTP 200).
+   */
+  async fetchBufferWithReferers(
+    targetUrl: string,
+    options: {
+      ref?: string;
+      range?: string;
+      maxBytes?: number;
+      timeoutMs?: number;
+      rangeRetries?: number;
+      networkRetries?: number;
+    } = {},
+  ): Promise<{
+    statusCode: number;
+    headers: http.IncomingHttpHeaders;
+    body: Buffer;
+    finalUrl: URL;
+    referer: string;
+  }> {
+    const parsed = this.validateUrl(targetUrl);
+    const candidateReferers = this.resolveCandidateReferers(options.ref, parsed);
+    const maxBytes = options.maxBytes ?? 24 * 1024 * 1024;
+    const timeoutMs = options.timeoutMs ?? 20000;
+    const maxRangeRetries = options.range ? (options.rangeRetries ?? 3) : 0;
+    const maxNetworkRetries = options.networkRetries ?? (options.range ? 1 : 0);
+
+    const executeAttempt = (
+      rangeRetryCount: number,
+      networkRetryCount: number,
+    ): Promise<{
+      statusCode: number;
+      headers: http.IncomingHttpHeaders;
+      body: Buffer;
+      finalUrl: URL;
+      referer: string;
+    }> =>
+      new Promise((resolve, reject) => {
+        let settled = false;
+        let activeReq: http.ClientRequest | null = null;
+        let activeRes: http.IncomingMessage | null = null;
+
+        // Fail fast on the initial attempt when a retry is still available so stalled CDN edges recover quickly.
+        const effectiveTimeoutMs =
+          networkRetryCount < maxNetworkRetries
+            ? Math.min(9000, timeoutMs)
+            : Math.min(13000, timeoutMs);
+
+        const hardTimer = setTimeout(() => {
+          try {
+            activeRes?.destroy();
+          } catch (_) {}
+          try {
+            activeReq?.destroy();
+          } catch (_) {}
+          failWith(new Error('انتهت مهلة الاتصال بالخادم المصدر'), true);
+        }, effectiveTimeoutMs);
+
+        const cleanupTimer = () => clearTimeout(hardTimer);
+
+        const failWith = (err: Error, retryable: boolean) => {
+          if (settled) return;
+          settled = true;
+          cleanupTimer();
+          if (retryable && networkRetryCount < maxNetworkRetries) {
+            setTimeout(() => {
+              executeAttempt(rangeRetryCount, networkRetryCount + 1).then(resolve, reject);
+            }, 150);
+            return;
+          }
+          reject(err);
+        };
+
+        const succeedWith = (val: {
+          statusCode: number;
+          headers: http.IncomingHttpHeaders;
+          body: Buffer;
+          finalUrl: URL;
+          referer: string;
+        }) => {
+          if (settled) return;
+          settled = true;
+          cleanupTimer();
+          resolve(val);
+        };
+
+        const attempt = (currentUrl: URL, refererIdx: number, redirectDepth = 0) => {
+          if (settled) return;
+          const client = currentUrl.protocol === 'https:' ? https : http;
+          const referer = candidateReferers[refererIdx] || `${currentUrl.origin}/`;
+
+          const headers: Record<string, string> = {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+            Accept: '*/*',
+            'Accept-Encoding': 'identity',
+            Connection: 'keep-alive',
+            Referer: referer,
+          };
+          if (options.range) {
+            headers.Range = options.range;
+          }
+
+          const req = client.request(
+            currentUrl,
+            {
+              method: 'GET',
+              headers,
+              agent:
+                currentUrl.protocol === 'https:'
+                  ? this.httpsKeepAliveAgent
+                  : this.httpKeepAliveAgent,
+              timeout: effectiveTimeoutMs,
+            },
+            (res) => {
+              activeRes = res;
+              const statusCode = res.statusCode || 0;
+
+              if (
+                (statusCode === 403 || statusCode === 401) &&
+                refererIdx + 1 < candidateReferers.length
+              ) {
+                res.resume();
+                return attempt(currentUrl, refererIdx + 1, redirectDepth);
+              }
+
+              if (
+                [301, 302, 303, 307, 308].includes(statusCode) &&
+                res.headers.location &&
+                redirectDepth < 3
+              ) {
+                res.resume();
+                try {
+                  const nextUrl = this.validateUrl(
+                    new URL(res.headers.location, currentUrl).href,
+                  );
+                  return attempt(nextUrl, refererIdx, redirectDepth + 1);
+                } catch (err: any) {
+                  return failWith(new Error(err?.message || 'redirect غير مسموح به'), false);
+                }
+              }
+
+              const contentLength = parseInt(res.headers['content-length'] || '0', 10);
+
+              // If a CDN edge intermittently ignores Range and returns 200 full-file, abort & retry cleanly
+              if (
+                options.range &&
+                statusCode === 200 &&
+                (contentLength > maxBytes || !res.headers['content-range'])
+              ) {
+                res.destroy();
+                req.destroy();
+                if (rangeRetryCount < maxRangeRetries) {
+                  if (settled) return;
+                  settled = true;
+                  cleanupTimer();
+                  const delayMs = 150 * (rangeRetryCount + 1);
+                  setTimeout(() => {
+                    executeAttempt(rangeRetryCount + 1, networkRetryCount).then(resolve, reject);
+                  }, delayMs);
+                  return;
+                }
+                if (contentLength > maxBytes) {
+                  return failWith(
+                    new RangeIgnoredError(
+                      `خادم الفيديو تجاهل طلب النطاق (200 OK بحجم ${contentLength})`,
+                    ),
+                    false,
+                  );
+                }
+              }
+
+              if (contentLength > maxBytes) {
+                res.destroy();
+                return failWith(
+                  new Error(`حجم البيانات (${contentLength}) يتجاوز الحد المسموح`),
+                  false,
+                );
+              }
+
+              const chunks: Buffer[] = [];
+              let received = 0;
+
+              res.on('data', (chunk: Buffer) => {
+                received += chunk.length;
+                if (received > maxBytes) {
+                  req.destroy();
+                  res.destroy();
+                  failWith(new Error('تجاوزت البيانات المستلمة الحد المسموح'), false);
+                  return;
+                }
+                chunks.push(chunk);
+              });
+
+              res.on('end', () => {
+                succeedWith({
+                  statusCode,
+                  headers: res.headers,
+                  body: Buffer.concat(chunks, received),
+                  finalUrl: currentUrl,
+                  referer,
+                });
+              });
+
+              res.on('error', (err) => {
+                failWith(new Error(`خطأ في استلام البيانات: ${err.message}`), true);
+              });
+            },
+          );
+
+          activeReq = req;
+          req.on('error', (err) => failWith(new Error(`تعذر الاتصال: ${err.message}`), true));
+          req.on('timeout', () => {
+            req.destroy();
+            failWith(new Error('انتهت مهلة الاتصال بالخادم المصدر'), true);
+          });
+          req.end();
+        };
+
+        attempt(parsed, 0);
+      });
+
+    return executeAttempt(0, 0);
   }
 
   /**
@@ -298,7 +551,12 @@ export class MediaSourceStreamService {
       } catch (_) {}
     });
 
-    const attemptStream = (currentUrl: URL, refererIdx: number, redirectDepth = 0) => {
+    const attemptStream = (
+      currentUrl: URL,
+      refererIdx: number,
+      redirectDepth = 0,
+      rangeRetryCount = 0,
+    ) => {
       if (clientClosed || res.writableEnded) return;
 
       const client = currentUrl.protocol === 'https:' ? https : http;
@@ -329,7 +587,25 @@ export class MediaSourceStreamService {
             refererIdx + 1 < candidateReferers.length
           ) {
             remoteRes.resume();
-            attemptStream(currentUrl, refererIdx + 1, redirectDepth);
+            attemptStream(currentUrl, refererIdx + 1, redirectDepth, rangeRetryCount);
+            return;
+          }
+
+          // Retry cleanly if CDN edge intermittently ignores Range and sends 200 full-file
+          const remoteContentLen = parseInt(remoteRes.headers['content-length'] || '0', 10);
+          if (
+            !isDownload &&
+            !isHead &&
+            targetRange &&
+            statusCode === 200 &&
+            remoteContentLen > this.MAX_CHUNK_SIZE &&
+            rangeRetryCount < 2
+          ) {
+            remoteRes.destroy();
+            remoteReq.destroy();
+            setTimeout(() => {
+              attemptStream(currentUrl, refererIdx, redirectDepth, rangeRetryCount + 1);
+            }, 150 * (rangeRetryCount + 1));
             return;
           }
 
