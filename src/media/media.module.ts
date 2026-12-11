@@ -87,7 +87,6 @@ import { MediaSourceJobProcessor } from '../infrastructure/queue/media-job.proce
       provide: 'IQueueProvider',
       useClass: BullMqQueueService,
     },
-    BullMqQueueService,
     MediaSourceJobProcessor,
   ],
   exports: ['IScraperService', 'ISraperService', 'IJobRepository'],

@@ -44,6 +44,30 @@ npm test
 
 `npm test` runs parser fixtures and HTTP integration checks against a running server on `PORT` (default `5000`). Start Redis and the app first. The parser fixtures do not contact the external source.
 
+For an isolated load run, build the app and start Redis with `npm run docker:redis`. Use three PowerShell terminals:
+
+```powershell
+# Terminal 1: synthetic source; leave running
+node scripts/load-test-local.js mock
+
+# Terminal 2: API; leave running
+$env:PORT='5101'
+$env:MEDIA_SOURCE_URL='http://127.0.0.1:5102'
+$env:REDIS_URL='redis://127.0.0.1:6379'
+$env:QUEUE_BYPASS_COOKIE_VALUE='local-load-test-only-secret'
+$env:QUEUE_MAX_CONCURRENT_JOBS='20'
+$env:SCRAPE_REQUESTS_PER_SECOND='5000'
+$env:SENTRY_TRACES_SAMPLE_RATE='0'
+node dist/main.js
+
+# Terminal 3: benchmark
+$env:LOAD_TEST_USERS='1000'
+$env:LOAD_TEST_CONCURRENCY='100'
+npm run test:load
+```
+
+The benchmark uses the local synthetic source and does not send test searches to the configured external source. `LOAD_TEST_USERS` is the request count for each phase; `LOAD_TEST_CONCURRENCY` sets the maximum in-flight requests (default `100`). Raise it to `250` or `1000` for a burst test when the load generator and API run on separate, adequately sized hosts.
+
 ## Configuration
 
 See `.env.example` for source, Redis, queue, rate-limit, Swagger, and observability settings. Do not commit `.env` or real credentials.

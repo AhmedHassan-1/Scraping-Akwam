@@ -8,6 +8,7 @@
     "start:dev": "nest start --watch",
     "start:prod": "node dist/main",
     "test": "npm run build && node scripts/verify-parsers.js && node scripts/verify-all.js",
+    "test:load": "node scripts/load-test-local.js",
     "docker:redis": "docker compose up -d redis"
   },
   "dependencies": {

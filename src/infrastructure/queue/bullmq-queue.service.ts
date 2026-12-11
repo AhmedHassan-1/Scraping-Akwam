@@ -1,6 +1,6 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Job, Queue, Worker } from 'bullmq';
+import { Queue } from 'bullmq';
 import { RedisService } from '../../redis/redis.service';
 import {
   IQueueProvider,
@@ -16,11 +16,55 @@ export interface MediaSourceJobPayload {
   selectedIds?: number[];
 }
 
+const QUEUE_STATUS_SCRIPT = `
+local prioritizedKey = KEYS[1]
+local waitKey = KEYS[2]
+local pausedKey = KEYS[3]
+local activeKey = KEYS[4]
+local waitingTotal = redis.call('ZCARD', prioritizedKey)
+  + redis.call('LLEN', waitKey)
+  + redis.call('LLEN', pausedKey)
+
+for i = 1, 2 do
+  local jobId = ARGV[i]
+  local rank = redis.call('ZRANK', prioritizedKey, jobId)
+  if rank then
+    return { rank + 1, waitingTotal, rank, 0 }
+  end
+end
+
+for i = 1, 2 do
+  local jobId = ARGV[i]
+  local position = redis.call('LPOS', waitKey, jobId)
+  if position then
+    local absolutePosition = redis.call('ZCARD', prioritizedKey) + position + 1
+    return { absolutePosition, waitingTotal, absolutePosition - 1, 0 }
+  end
+end
+
+for i = 1, 2 do
+  local jobId = ARGV[i]
+  local position = redis.call('LPOS', pausedKey, jobId)
+  if position then
+    local absolutePosition = redis.call('ZCARD', prioritizedKey)
+      + redis.call('LLEN', waitKey) + position + 1
+    return { absolutePosition, waitingTotal, absolutePosition - 1, 0 }
+  end
+end
+
+for i = 1, 2 do
+  if redis.call('LPOS', activeKey, ARGV[i]) then
+    return { 0, waitingTotal, 0, 1 }
+  end
+end
+
+return { 0, waitingTotal, 0, 0 }
+`;
+
 @Injectable()
 export class BullMqQueueService implements IQueueProvider, OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(BullMqQueueService.name);
   public queue!: Queue<MediaSourceJobPayload>;
-  public worker!: Worker<MediaSourceJobPayload>;
 
   constructor(
     private readonly redis: RedisService,
@@ -39,7 +83,6 @@ export class BullMqQueueService implements IQueueProvider, OnModuleInit, OnModul
   }
 
   async onModuleDestroy() {
-    await this.worker?.close();
     await this.queue?.close();
   }
 
@@ -58,6 +101,7 @@ export class BullMqQueueService implements IQueueProvider, OnModuleInit, OnModul
       'discover',
       { type: 'discover', jobId },
       {
+        jobId,
         priority: bullPriority,
         removeOnComplete: 100,
         removeOnFail: 50,
@@ -70,6 +114,7 @@ export class BullMqQueueService implements IQueueProvider, OnModuleInit, OnModul
       'process',
       { type: 'process', jobId, selectedIds },
       {
+        jobId: `${jobId}-process`,
         priority: bullPriority,
         removeOnComplete: 100,
         removeOnFail: 50,
@@ -77,42 +122,22 @@ export class BullMqQueueService implements IQueueProvider, OnModuleInit, OnModul
     );
   }
 
-  private async getWaitingInRunOrder(): Promise<Job<MediaSourceJobPayload>[]> {
-    const prioritized = await this.queue.getJobs(['prioritized'], 0, -1, true);
-    const waiting = await this.queue.getJobs(['waiting'], 0, -1, true);
-    return [...prioritized, ...waiting];
-  }
-
   async getQueueStatus(jobId: string): Promise<QueueStatusResult> {
-    const active = await this.queue.getActive();
-    const activeJob = active.find((j) => j.data.jobId === jobId);
-    if (activeJob) {
-      const waiting = await this.getWaitingInRunOrder();
-      return {
-        position: 0,
-        waitingTotal: waiting.length,
-        ahead: 0,
-        isActive: true,
-      };
-    }
-
-    const ordered = await this.getWaitingInRunOrder();
-    const index = ordered.findIndex((j) => j.data.jobId === jobId);
-
-    if (index < 0) {
-      return {
-        position: 0,
-        waitingTotal: ordered.length,
-        ahead: 0,
-        isActive: false,
-      };
-    }
-
+    const [position, waitingTotal, ahead, active] = (await this.redis.client.eval(
+      QUEUE_STATUS_SCRIPT,
+      4,
+      this.queue.toKey('prioritized'),
+      this.queue.toKey('wait'),
+      this.queue.toKey('paused'),
+      this.queue.toKey('active'),
+      jobId,
+      `${jobId}-process`,
+    )) as number[];
     return {
-      position: index + 1,
-      waitingTotal: ordered.length,
-      ahead: index,
-      isActive: false,
+      position: Number(position),
+      waitingTotal: Number(waitingTotal),
+      ahead: Number(ahead),
+      isActive: Number(active) === 1,
     };
   }
 
